@@ -28,6 +28,22 @@ object DownloadRules {
         else "the server sent ${from + length} bytes, not $expected"
 
     /**
+     * Where the body of an answer with [code] starts in the file, for a request that asked
+     * to continue at [from]. Only a 206 continues. A 200 is the whole file from its first
+     * byte, whatever was asked.
+     */
+    fun bodyStart(from: Long, code: Int): Long = if (code == 206) from else 0L
+
+    /**
+     * Whether a refusal with [code] means the bytes already in the `.part` are no use.
+     *
+     * Only a 416 says that: the server has no byte at the offset we asked to continue from,
+     * so what we hold is not the start of its file. A busy or refusing server (429, 503,
+     * 403) says nothing about them, and they are what the next try continues from.
+     */
+    fun partIsStale(code: Int): Boolean = code == 416
+
+    /**
      * Whether a `.part` that came out short is worth keeping for the next try.
      *
      * Only when the server said how long the body would be: then short means the link

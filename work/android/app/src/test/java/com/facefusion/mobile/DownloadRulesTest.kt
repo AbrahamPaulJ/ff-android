@@ -31,6 +31,27 @@ class DownloadRulesTest {
         assertNull(DownloadRules.wrongLength(0, -1, checker))
     }
 
+    @Test fun aBusyServerDoesNotCostTheBytesAlreadyHere() {
+        for (c in listOf(403, 404, 408, 429, 500, 503))
+            assertFalse("$c", DownloadRules.partIsStale(c))
+        assertTrue(DownloadRules.partIsStale(416))
+    }
+
+    @Test fun onlyAPartialAnswerContinuesTheFile() {
+        assertEquals(4_000_000L, DownloadRules.bodyStart(4_000_000, 206))
+        assertEquals(0L, DownloadRules.bodyStart(4_000_000, 200))
+        assertEquals(0L, DownloadRules.bodyStart(0, 200))
+    }
+
+    @Test fun aPageAnsweredToAResumeIsRefusedBeforeThePartIsTouched() {
+        // The two questions fetch() asks, in its order: where the body starts, then whether
+        // it is the right length from there. A 1167 byte page fails the second, and only
+        // an answer that passes it may replace what is on disk.
+        val start = DownloadRules.bodyStart(4_000_000, 200)
+        assertNotNull(DownloadRules.wrongLength(start, 1167, checker))
+        assertNull(DownloadRules.wrongLength(start, checker, checker))
+    }
+
     @Test fun aPageThatEndedByItselfIsNotTheStartOfTheFile() {
         assertFalse(DownloadRules.keepShortPart(lengthDeclared = false))
         assertTrue(DownloadRules.keepShortPart(lengthDeclared = true))

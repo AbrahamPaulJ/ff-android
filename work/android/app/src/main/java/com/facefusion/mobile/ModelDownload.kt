@@ -407,18 +407,25 @@ object ModelDownload {
             }
             val code = conn.responseCode
             val host = conn.url.host   // the one that answered, after any redirect
-            if (from > 0 && code != HttpURLConnection.HTTP_PARTIAL) {
-                // The server ignored the Range, so the bytes coming back start at zero.
-                // Appending them to the .part would silently corrupt it.
-                part.delete()
-                from = 0
-            }
-            if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL)
+            if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                // Refused. What is already here stays for the next try, unless the answer
+                // itself says it is not the start of this file (DownloadRules.partIsStale).
+                // A busy server used to cost every byte fetched so far.
+                if (from > 0 && DownloadRules.partIsStale(code)) part.delete()
                 return Failure("HTTP $code for ${e.name} from $host",
                                DownloadRules.retryable(code))
-            DownloadRules.wrongLength(from, conn.contentLengthLong, e.bytes)?.let {
+            }
+            // A 200 to a request that asked to continue is the whole file from its first
+            // byte: the server ignored the Range, and appending would corrupt the .part.
+            val start = DownloadRules.bodyStart(from, code)
+            val length = conn.contentLengthLong
+            // Before the .part is touched: a page answered in place of the file is refused
+            // here and must not take the bytes of the real one with it.
+            DownloadRules.wrongLength(start, length, e.bytes)?.let {
                 return Failure("${e.name}: $it ($host)", retry = false)
             }
+            if (start == 0L && from > 0) part.delete()
+            from = start
 
             doneBytes = already + from
             conn.inputStream.use { input ->
@@ -439,7 +446,7 @@ object ModelDownload {
                 }
             }
             if (cancelled) return Failure("Cancelled", retry = false)
-            return verifyAndCommit(part, dest, e, lengthDeclared = conn.contentLengthLong >= 0)
+            return verifyAndCommit(part, dest, e, lengthDeclared = length >= 0)
         } catch (t: Throwable) {
             // The .part is KEPT: it is exactly what a resume needs.
             val why = t.message ?: t.toString()
