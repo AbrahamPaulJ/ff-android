@@ -47,9 +47,35 @@ object AudioDecoder {
      * Returns null when the file has no audio track at all, which is not an error: a clip
      * with no sound simply cannot be lip synced, and the caller says so rather than
      * failing. Throws only on a decoder that cannot be configured.
+     *
+     * The start is exact to the sample. The end runs to the end of the buffer it falls in,
+     * which gives the last mouth its look-ahead, unless [exactEnd].
      */
-    fun decode(path: String, trimStartUs: Long = 0L, trimEndUs: Long = Long.MAX_VALUE): Pcm? {
+    fun decode(path: String, trimStartUs: Long = 0L, trimEndUs: Long = Long.MAX_VALUE,
+               exactEnd: Boolean = false): Pcm? {
+        val out = ArrayList<ShortArray>()
+        var total = 0
+        var rate = 0
+        var channels = 0
+        val found = stream(path, trimStartUs, trimEndUs, exactEnd) { x, r, c, _ ->
+            out.add(x); total += x.size; rate = r; channels = c
+        }
+        if (!found) return null
+        val merged = ShortArray(total)
+        var at = 0
+        for (x in out) { System.arraycopy(x, 0, merged, at, x.size); at += x.size }
+        return Pcm(merged, rate, channels)
+    }
+
+    /**
+     * [decode] buffer by buffer, for a caller that need not hold the whole soundtrack: an
+     * hour of stereo is over 600 MB of PCM. [sink] gets the samples, their rate and channel
+     * count, and the time of the first one in the FILE's timeline. False: no audio track.
+     */
+    fun stream(path: String, trimStartUs: Long, trimEndUs: Long, exactEnd: Boolean,
+               sink: (ShortArray, Int, Int, Long) -> Unit): Boolean {
         val extractor = MediaExtractor().apply { setDataSource(path) }
+        var opened: MediaCodec? = null
         try {
             var track = -1
             var format: MediaFormat? = null
@@ -58,7 +84,7 @@ object AudioDecoder {
                 val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
                 if (mime.startsWith("audio/")) { track = i; format = f; break }
             }
-            val af = format ?: return null
+            val af = format ?: return false
             extractor.selectTrack(track)
             // Seek to the sync sample at or before the trim, exactly as the video path
             // does; samples before the mark are dropped below rather than decoded blind.
@@ -68,11 +94,10 @@ object AudioDecoder {
 
             val mime = af.getString(MediaFormat.KEY_MIME)!!
             val codec = MediaCodec.createDecoderByType(mime)
+            opened = codec
             codec.configure(af, null, null, 0)
             codec.start()
 
-            val out = ArrayList<ShortArray>()
-            var totalShorts = 0
             var sampleRate = af.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = af.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var pcmEncoding = if (af.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
@@ -117,13 +142,17 @@ object AudioDecoder {
                         }
                     }
                     outIndex >= 0 -> {
-                        if (info.size > 0 && info.presentationTimeUs >= trimStartUs) {
+                        if (info.size > 0 && channels > 0) {
                             val buf = codec.getOutputBuffer(outIndex)!!
                             buf.position(info.offset)
                             buf.limit(info.offset + info.size)
                             val chunk = toShorts(buf, info.size, pcmEncoding)
-                            out.add(chunk)
-                            totalShorts += chunk.size
+                            val r = AudioRules.keep(info.presentationTimeUs, chunk.size / channels,
+                                sampleRate, trimStartUs, if (exactEnd) trimEndUs else Long.MAX_VALUE)
+                            if (!r.isEmpty()) sink(
+                                chunk.copyOfRange(r.first * channels, (r.last + 1) * channels),
+                                sampleRate, channels,
+                                info.presentationTimeUs + r.first * 1_000_000L / sampleRate)
                         }
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                             sawOutputEnd = true
@@ -132,17 +161,9 @@ object AudioDecoder {
                     }
                 }
             }
-            codec.stop()
-            codec.release()
-
-            val merged = ShortArray(totalShorts)
-            var at = 0
-            for (chunk in out) {
-                System.arraycopy(chunk, 0, merged, at, chunk.size)
-                at += chunk.size
-            }
-            return Pcm(merged, sampleRate, channels)
+            return true
         } finally {
+            opened?.let { runCatching { it.stop() }; it.release() }
             extractor.release()
         }
     }

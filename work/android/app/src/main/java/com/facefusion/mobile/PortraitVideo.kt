@@ -111,7 +111,7 @@ class PortraitVideo(
         // The voice: drives the mouth, and is the soundtrack when there is one.
         var syncing = false
         if (voice != null && NativePipe.hasLipSyncer()) {
-            val pcm = AudioDecoder.decode(voice, voiceTrimStartUs, voiceTrimEndUs)
+            val pcm = AudioDecoder.decode(voice, voiceTrimStartUs, voiceTrimEndUs, exactEnd = true)
             when {
                 pcm == null || pcm.frames == 0 -> onLog("lip sync: the voice has no audio, skipping")
                 !NativePipe.setAudio(pcm.samples, pcm.channels, pcm.sampleRate, rate.toDouble()) ->
@@ -128,8 +128,8 @@ class PortraitVideo(
         // The soundtrack, decoded and encoded up front: the muxer takes no track after start.
         val audio = runCatching {
             when {
-                voice != null && syncing -> VideoSwapper().transcodeToAac(voice, voiceTrimStartUs, voiceTrimEndUs)
-                driverPath != null && driverAudio -> VideoSwapper().transcodeToAac(driverPath, 0L, Long.MAX_VALUE)
+                voice != null && syncing -> VideoSwapper().transcodeToAac(voice, voiceTrimStartUs, voiceTrimEndUs, keepOffset = false)
+                driverPath != null && driverAudio -> VideoSwapper().transcodeToAac(driverPath, 0L, Long.MAX_VALUE, keepOffset = true)
                 else -> null
             }
         }.getOrNull()

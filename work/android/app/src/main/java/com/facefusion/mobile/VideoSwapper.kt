@@ -374,14 +374,17 @@ class VideoSwapper(
         val copyStartUs = if (voicePath != null) voiceTrimStartUs else trimStartUs
         val copyEndUs = if (voicePath != null)
             minOf(voiceTrimEndUs, voiceTrimStartUs + spanUs) else trimEndUs
-        // Non-null only when the pass-through was refused and a transcode replaced it.
+        // Non-null only when the sound was encoded rather than copied.
         var aacPackets: List<AacPacket>? = null
-        // Audio is PASS-THROUGH, and the MP4 muxer accepts a strictly narrower set of codecs
-        // than MediaExtractor will hand back: Opus, Vorbis, FLAC and raw PCM all extract
-        // fine and all make addTrack throw IllegalStateException("Failed to add the track
-        // to the muxer").  Reported on 0.1.0 by a OnePlus PJZ110 on an 854x476 clip -- the
-        // gate, the decoder and the encoder had all already run, and the whole swap was
-        // lost over a track we do nothing to but copy.
+        // AAC is copied as it is. Everything else is encoded to AAC first, whatever the muxer
+        // says about it: which codecs addTrack takes differs by Android version, and taking
+        // one is not a promise that anything plays it. A WAV voice went into the MP4 as raw
+        // PCM on a new Android, a track ffprobe has no name for, where an older one refused it
+        // and got the AAC.
+        //
+        // A refusal used to cost the run: reported on 0.1.0 by a OnePlus PJZ110 on an 854x476
+        // clip -- the gate, the decoder and the encoder had all already run, and the whole
+        // swap was lost over a track we do nothing to but copy.
         //
         // So audio is best-effort.  On refusal muxAudio stays -1, the copy loop below skips
         // itself, and the video is still written.  The VIDEO addTrack stays fatal: with no
@@ -394,37 +397,27 @@ class VideoSwapper(
             if (audioTrack >= 0) {
                 val af = audioExtractor.getTrackFormat(audioTrack)
                 val amime = af.getString(MediaFormat.KEY_MIME) ?: "?"
-                muxAudio = runCatching { muxer.addTrack(af) }.getOrElse {
-                    // Refused. Dropping the soundtrack here is worst precisely when it
-                    // matters most: a VOICE file is usually a WAV, WAV extracts as
-                    // audio/raw, and audio/raw is one of the codecs MP4 will not take -- so
-                    // a lip-sync run would sync the mouth to a voice and then write the
-                    // result SILENT, losing the one thing the run was for.
-                    //
-                    // The bytes are recoverable, only the container is fussy, so decode and
-                    // re-encode to AAC rather than give up. Best-effort still: on any
-                    // failure this falls back to the old video-only behaviour rather than
-                    // costing the run.
+                fun copy() = runCatching { muxer.addTrack(af) }.getOrDefault(-1)
+                if (AudioRules.isAac(amime)) muxAudio = copy()
+                if (muxAudio < 0) {
+                    // Best-effort still: on any failure the run keeps its video.
                     val t = runCatching {
-                        transcodeToAac(voicePath ?: inputPath, copyStartUs, copyEndUs)
+                        transcodeToAac(voicePath ?: inputPath, copyStartUs, copyEndUs,
+                                       keepOffset = voicePath == null)
                     }.getOrNull()
-                    if (t == null) {
-                        onLog("audio: MP4 will not carry $amime and it would not " +
-                              "transcode, writing video only")
-                        -1
+                    // addTrack with the ENCODER's output format, not a hand-built one: MP4
+                    // needs AAC's csd-0, which only exists once the encoder has produced it.
+                    // That is why the transcode runs to completion here, before
+                    // muxer.start(), rather than streaming alongside the copy.
+                    if (t != null) muxAudio = runCatching { muxer.addTrack(t.first) }.getOrDefault(-1)
+                    if (muxAudio >= 0) {
+                        aacPackets = t!!.second
+                        onLog("audio: $amime encoded to AAC")
                     } else {
-                        // addTrack with the ENCODER's output format, not a hand-built one:
-                        // MP4 needs AAC's csd-0, which only exists once the encoder has
-                        // produced it.  That is why the transcode runs to completion here,
-                        // before muxer.start(), rather than streaming alongside the copy.
-                        runCatching { muxer.addTrack(t.first) }.getOrElse {
-                            onLog("audio: $amime transcoded but the AAC track was " +
-                                  "refused too, writing video only")
-                            -1
-                        }.also { ix -> if (ix >= 0) {
-                            aacPackets = t.second
-                            onLog("audio: MP4 will not carry $amime -- transcoded to AAC")
-                        } }
+                        // Some players may still know it, and none can play a missing track.
+                        if (!AudioRules.isAac(amime)) muxAudio = copy()
+                        onLog("audio: $amime could not be encoded to AAC, " +
+                              if (muxAudio >= 0) "copied as it is" else "writing video only")
                     }
                 }
             }
@@ -653,96 +646,150 @@ class VideoSwapper(
     internal class AacPacket(val bytes: ByteArray, val ptsUs: Long)
 
     /**
-     * Decode [path]'s audio and re-encode it as AAC, for the codecs MP4 will not carry.
+     * Decode [path]'s audio and re-encode it as AAC, for everything that is not AAC already.
      *
      * Returns the ENCODER's output format -- which carries the csd-0 the muxer needs and a
      * hand-built MediaFormat does not -- together with every packet, or null if the audio
      * could not be decoded or no AAC encoder would take it.
      *
-     * ⚠ This runs to completion and buffers the result, rather than streaming into the muxer
+     * The sample rate and the channels are kept where AAC has them. A rate it does not have
+     * goes to the next one up, and more than two channels go to one if the encoder refuses.
+     *
+     * [keepOffset]: a clip's own sound may start later than its picture, and has to stay that
+     * much later. A VOICE is taken from its first sample, as the lip syncer takes it.
+     *
+     * ⚠ This runs to completion and buffers the packets, rather than streaming into the muxer
      * alongside the video.  It has to: MediaMuxer takes no tracks after start(), and the AAC
      * format only exists once the encoder has produced its first output.  The cost is
-     * bounded -- 128 kbps is under 1 MB per minute, against the hundreds of MB of frames
-     * this class already moves -- and it only happens on the refusal path.
-     *
-     * The decode is deliberately a SECOND one, not shared with the lip syncer's PCM: that
-     * one exists only when lipSync is on, and this bug bites any PCM source, swap alone.
+     * bounded -- 128 kbps is under 1 MB per minute. The PCM is NOT held: it goes from the
+     * decoder to the encoder one buffer at a time.
      */
-    internal fun transcodeToAac(path: String, startUs: Long, endUs: Long):
+    internal fun transcodeToAac(path: String, startUs: Long, endUs: Long, keepOffset: Boolean):
             Pair<MediaFormat, List<AacPacket>>? {
-        val pcm = AudioDecoder.decode(path, startUs, endUs) ?: return null
-        if (pcm.samples.isEmpty() || pcm.channels < 1) return null
-
-        val fmt = MediaFormat.createAudioFormat(
-            MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, pcm.channels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
-        }
-        val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        try {
-            enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            enc.start()
-
-            val packets = ArrayList<AacPacket>()
-            var outFormat: MediaFormat? = null
-            val info = MediaCodec.BufferInfo()
-            var ix = 0                      // next sample (not frame) to feed
-            var fed = false                 // has end-of-stream been queued
-            while (true) {
-                if (!fed) {
-                    val inIx = enc.dequeueInputBuffer(10_000)
-                    if (inIx >= 0) {
-                        val ib = enc.getInputBuffer(inIx)!!
-                        ib.clear()
-                        // PCM 16-bit in NATIVE order -- an encoder fed big-endian samples
-                        // on a little-endian device encodes loud noise, not silence, so a
-                        // wrong guess here is audible rather than absent.
-                        ib.order(ByteOrder.nativeOrder())
-                        val room = ib.capacity() / 2
-                        val n = minOf(room, pcm.samples.size - ix)
-                        // Frames, not samples: the timestamp advances per sample-frame, so
-                        // a stereo buffer covers half as much time as its length suggests.
-                        val ptsUs = ix.toLong() * 1_000_000L / (pcm.sampleRate.toLong() *
-                                                                pcm.channels)
-                        if (n <= 0) {
-                            enc.queueInputBuffer(inIx, 0, 0, ptsUs,
-                                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            fed = true
-                        } else {
-                            ib.asShortBuffer().put(pcm.samples, ix, n)
-                            enc.queueInputBuffer(inIx, 0, n * 2, ptsUs, 0)
-                            ix += n
-                        }
+        var channelsIn = 0
+        fun attempt(mono: Boolean): Pair<MediaFormat, List<AacPacket>>? {
+            var enc: AacEncoder? = null
+            try {
+                var rateIn = 0
+                var resampler: AudioRules.Resampler? = null
+                AudioDecoder.stream(path, startUs, endUs, exactEnd = true) { x, rate, ch, ptsUs ->
+                    channelsIn = ch
+                    val outCh = if (mono) 1 else ch
+                    if (enc == null) {
+                        rateIn = rate
+                        enc = AacEncoder(AudioRules.aacRate(rate), outCh,
+                                         if (keepOffset) (ptsUs - startUs).coerceAtLeast(0L) else 0L)
+                        resampler = AudioRules.Resampler(rate, AudioRules.aacRate(rate), outCh)
                     }
+                    check(rate == rateIn && outCh == enc!!.channels) { "the sound changes format midway" }
+                    enc!!.feed(resampler!!.push(if (mono) AudioRules.toMono(x, ch) else x))
                 }
-                val oIx = enc.dequeueOutputBuffer(info, 10_000)
-                if (oIx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    outFormat = enc.outputFormat
-                } else if (oIx >= 0) {
-                    // CODEC_CONFIG is the csd, which reaches the muxer through the output
-                    // FORMAT above; writing it as a sample too would corrupt the track.
-                    if (info.size > 0 &&
-                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                        val ob = enc.getOutputBuffer(oIx)!!
-                        val arr = ByteArray(info.size)
-                        ob.position(info.offset)
-                        ob.get(arr)
-                        packets.add(AacPacket(arr, info.presentationTimeUs))
-                    }
-                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    enc.releaseOutputBuffer(oIx, false)
-                    if (eos) break
-                }
+                return enc?.finish()
+            } catch (t: Throwable) {
+                onLog("audio: encoding to AAC failed (${t.javaClass.simpleName}: ${t.message})")
+                return null
+            } finally {
+                enc?.release()
             }
+        }
+        return attempt(false) ?: if (channelsIn > 2) attempt(true) else null
+    }
+
+    /** One AAC encoder, fed PCM as it comes. [baseUs] is the time of the first sample. */
+    private class AacEncoder(private val rate: Int, val channels: Int, private val baseUs: Long) {
+        private val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        private val packets = ArrayList<AacPacket>()
+        private val info = MediaCodec.BufferInfo()
+        private var outFormat: MediaFormat? = null
+        private var framesFed = 0L
+        private var ended = false
+
+        init {
+            try {
+                enc.configure(MediaFormat.createAudioFormat(
+                    MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, AudioRules.aacBitrate(rate, channels))
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.start()
+            } catch (t: Throwable) {
+                enc.release()
+                throw t
+            }
+        }
+
+        fun feed(x: ShortArray) {
+            var ix = 0
+            while (ix < x.size) {
+                val inIx = input()
+                val ib = enc.getInputBuffer(inIx)!!
+                ib.clear()
+                // PCM 16-bit in NATIVE order -- an encoder fed big-endian samples on a
+                // little-endian device encodes loud noise, not silence, so a wrong guess
+                // here is audible rather than absent.
+                ib.order(ByteOrder.nativeOrder())
+                // Whole sample frames only, or every channel after the join is another one.
+                val room = ib.capacity() / 2 / channels * channels
+                val n = minOf(room, x.size - ix)
+                ib.asShortBuffer().put(x, ix, n)
+                enc.queueInputBuffer(inIx, 0, n * 2, nowUs(), 0)
+                ix += n
+                framesFed += n / channels
+            }
+        }
+
+        fun finish(): Pair<MediaFormat, List<AacPacket>>? {
+            enc.queueInputBuffer(input(), 0, 0, nowUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            var idle = 0
+            while (!ended) {
+                check(idle < STALL_TRIES) { "the AAC encoder did not finish" }
+                idle = if (drain(10_000)) 0 else idle + 1
+            }
+            // An encoder may date its run-in before zero, and the muxer throws on a time
+            // before zero: that would cost the whole track, not one packet.
+            val kept = packets.filter { it.ptsUs >= 0 }
             val f = outFormat
-            return if (f != null && packets.isNotEmpty()) f to packets else null
-        } catch (t: Throwable) {
-            return null
-        } finally {
+            return if (f != null && kept.isNotEmpty()) f to kept else null
+        }
+
+        fun release() {
             runCatching { enc.stop() }
             enc.release()
         }
+
+        private fun nowUs() = baseUs + framesFed * 1_000_000L / rate
+
+        /** An input buffer, taking output meanwhile: that is what frees one. */
+        private fun input(): Int {
+            for (i in 0 until STALL_TRIES) {
+                while (drain(0)) Unit
+                val ix = enc.dequeueInputBuffer(10_000)
+                if (ix >= 0) return ix
+            }
+            error("the AAC encoder took no input")
+        }
+
+        /** True when the encoder had something to say. */
+        private fun drain(timeoutUs: Long): Boolean {
+            val ix = enc.dequeueOutputBuffer(info, timeoutUs)
+            if (ix == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { outFormat = enc.outputFormat; return true }
+            if (ix < 0) return false
+            // CODEC_CONFIG is the csd, which reaches the muxer through the output FORMAT
+            // above; writing it as a sample too would corrupt the track.
+            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                val ob = enc.getOutputBuffer(ix)!!
+                val arr = ByteArray(info.size)
+                ob.position(info.offset)
+                ob.get(arr)
+                packets.add(AacPacket(arr, info.presentationTimeUs))
+            }
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) ended = true
+            enc.releaseOutputBuffer(ix, false)
+            return !ended
+        }
+
+        private companion object { const val STALL_TRIES = 500 }
     }
 
     private fun drainEncoder(
