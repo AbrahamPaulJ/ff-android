@@ -41,16 +41,32 @@ object GallerySaver {
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("MediaStore refused the insert")
 
-            resolver.openOutputStream(uri).use { out ->
-                file.inputStream().use { it.copyTo(out!!) }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+            try {
+                resolver.openOutputStream(uri).use { out ->
+                    file.inputStream().use { it.copyTo(out!!) }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+            } catch (t: Throwable) {
+                discard(resolver, uri)
+                throw t
             }
             uri
         }
+
+    /**
+     * Take back an entry whose bytes did not all arrive.
+     *
+     * A pending entry is hidden from every gallery, so a failed save left its half-written
+     * file where nobody could see or delete it, for the days the system takes to clear
+     * such entries: on a phone whose storage had just run out, once per attempt.
+     */
+    private fun discard(resolver: android.content.ContentResolver, uri: Uri) {
+        runCatching { resolver.delete(uri, null, null) }
+    }
 
     /**
      * Copy a still into the shared Pictures collection.
@@ -77,14 +93,19 @@ object GallerySaver {
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("MediaStore refused the insert")
 
-            resolver.openOutputStream(uri).use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out!!))
-                    error("PNG encode failed")
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+            try {
+                resolver.openOutputStream(uri).use { out ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out!!))
+                        error("PNG encode failed")
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+            } catch (t: Throwable) {
+                discard(resolver, uri)
+                throw t
             }
             uri
         }
