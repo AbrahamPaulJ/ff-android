@@ -216,6 +216,12 @@ class PreviewEngine {
      */
     private var loadedSwapper: String? = null
 
+    /**
+     * Whether the loaded pipeline was ASKED to open the face editor's set. Asked, not
+     * "has it": a phone that refuses the set would otherwise reload on every refresh.
+     */
+    private var loadedEditor = false
+
     /** The options the loaded pipeline currently has, as last pushed or loaded. */
     private var loadedOpts: SwapOptions? = null
 
@@ -267,6 +273,7 @@ class PreviewEngine {
     fun invalidate() {
         if (loadedSwapper != null) NativePipe.release()
         loadedSwapper = null
+        loadedEditor = false
         loadedOpts = null
         // ⚠ Cleared HERE too, not only where it is set. It is the claim "the pipeline is
         // holding these faces", and a claim that outlives the pipeline is the same stale
@@ -355,12 +362,16 @@ class PreviewEngine {
         //   options  -> push them to the loaded pipeline, no I/O at all
         //   source   -> one gate check and one setSource
         //   swapper  -> a genuine reload, because it is a different model file
-        val reload = loadedSwapper != opts.swapper
+        // The face editor switched ON is a reload too: its models are opened only for a
+        // pipeline that uses them. Switched off, they stay until the next one.
+        val reload = loadedSwapper != opts.swapper || (opts.faceEdit && !loadedEditor)
         if (reload) {
             invalidate()
-            if (!NativePipe.init(libDir, libDir, modelDir, opts))
+            // The animator never runs in the preview, only the editor does.
+            if (!NativePipe.init(libDir, libDir, modelDir, opts, portrait = opts.faceEdit))
                 return@withContext "Could not load the models: " + NativePipe.lastError()
             loadedSwapper = opts.swapper
+            loadedEditor = opts.faceEdit
             loadedOpts = opts
             NativePipe.setSwapEnabled(opts.swapsFace)
         } else {

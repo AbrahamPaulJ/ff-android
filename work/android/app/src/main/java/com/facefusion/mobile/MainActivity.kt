@@ -393,6 +393,8 @@ class MainActivity : ComponentActivity() {
     // "Start" -- the pixels updated because the bitmap reference changed and nothing else
     // did.
     private var liveRunning by mutableStateOf(false)
+    private var liveStarting = false
+    private var playerStarting = false
     private var liveSwapEnabled by mutableStateOf(true)
     /**
      * Assign-per-person mode (Live): when ON, a tap on the feed gives the selected source
@@ -1584,6 +1586,7 @@ class MainActivity : ComponentActivity() {
             if (it == "auto" || it == "on" || it == "off") ModelPaths.setLowMemory(this, it)
         }
         ModelPaths.apply(this)
+        NativePipe.onStall = { stage -> runOnUiThread { noteStall(stage) } }
         forcedBackend = ModelPaths.forcedBackend(this)
         ncnnGpu = ModelPaths.ncnnGpu(this)
         lowMemory = ModelPaths.lowMemory(this)
@@ -1723,8 +1726,12 @@ class MainActivity : ComponentActivity() {
                         // fetched nothing, or failed outright, still reported success as
                         // long as the required models happened to be present. Which they
                         // always are by the time anyone asks for an optional one.
-                        if (err != null)
+                        if (err != null) {
+                            // The log as well: a toast is gone before it can be read out,
+                            // and a bug report carries the log (issue #24).
+                            appendLog("download failed: $err")
                             toast(getString(R.string.toast_download_failed, err))
+                        }
                         else if (pendingDownload != null)
                             toast(getString(R.string.toast_download_done))
                         else if (!modelsMissing)
@@ -2117,6 +2124,8 @@ class MainActivity : ComponentActivity() {
                                     // Every file of the row, not just the one it is named
                                     // after: an ncnn model is a param/bin pair.
                                     m.files.forEach { File(modelDir(), it).delete() }
+                                    if (m.files.any(PortraitGuard::owns))
+                                        NativePipe.portraitGuard?.forget()
                                     modelsVersion++
                                     // Hard: the file behind the loaded pipeline just went
                                     // away, and the redraw is what reports which one.
@@ -2334,6 +2343,22 @@ class MainActivity : ComponentActivity() {
     private fun appendLog(line: String) { log = (log + line + "\n").takeLast(4000) }
 
     /**
+     * A load has sat on one step for [LoadWatch.LIMIT_POLLS] polls.
+     *
+     * The step always goes to the log: #21 and #22 arrived with an empty one, which is why
+     * neither could say which model it was. Only the optional LivePortrait set also gets a
+     * message, because only there is there something to do: the next start leaves it out.
+     */
+    private fun noteStall(stage: String) {
+        appendLog("loading has been on \"$stage\" for " +
+                  LoadWatch.LIMIT_POLLS * LoadWatch.POLL_MS / 1000 + " s")
+        if (!PortraitGuard.owns(stage)) return
+        val msg = getString(R.string.status_editor_stalled, stage)
+        status = msg
+        previewNote = msg
+    }
+
+    /**
      * The same start-the-server extra, for an app that is ALREADY running.
      *
      * `am start` on a live Activity delivers here, not to onCreate, so without this the
@@ -2513,7 +2538,10 @@ class MainActivity : ComponentActivity() {
         val refused = ModelPaths.rejectedTiers(this).sorted().joinToString("; ") {
             it + ": " + (ModelPaths.rejectedReason(this, it) ?: "reason not recorded")
         }
-        val npuLine = if (refused.isEmpty()) npu else "$npu\nrefused   : $refused"
+        var npuLine = if (refused.isEmpty()) npu else "$npu\nrefused   : $refused"
+        NativePipe.portraitGuard?.refusal()?.let { npuLine += "\nface editor off: $it" }
+        npuLine += "\nstorage   : ${modelDir().usableSpace / 1048576} MB free, " +
+                   "models from $downloadSource"
         val models = modelDir().listFiles()?.map { it.name + "  " + it.length() + " bytes" }
             ?.sorted().orEmpty()
         // Say so when it does not go. The share used to be fire-and-forget, so a device
@@ -2608,7 +2636,8 @@ class MainActivity : ComponentActivity() {
         // Only the SWAPPER selects a different model file. Everything else is a per-frame
         // value the loaded pipeline can simply be told about, so it must not send the
         // preview cold -- going cold is what made a slider cost a model reload.
-        val reloads = fixed.swapper != opts.swapper
+        // The editor switched on is the other one: its models are opened only when used.
+        val reloads = fixed.swapper != opts.swapper || (fixed.faceEdit && !opts.faceEdit)
         opts = fixed
         fixed.save(this)
         // init() consumed the old options; the warm pipeline is now showing something the
@@ -2656,6 +2685,7 @@ class MainActivity : ComponentActivity() {
     private fun beginDownload() {
         ModelDownload.reset()
         announceDownload = true
+        if (pendingDownload?.any(PortraitGuard::owns) == true) NativePipe.portraitGuard?.forget()
         // The whole chain, not one tier: the downloader picks the best tier the manifest
         // actually publishes. Handing it only `tier` would fail outright on a chip whose
         // best tier is not hosted yet.
@@ -2963,11 +2993,24 @@ class MainActivity : ComponentActivity() {
         if (targetFile == null && targetImage == null) { skipRefresh("no target"); return }
         android.util.Log.d("ffpreview", "refresh start force=" + force + " warm=" + previewWarm)
 
+        // Before the wait, not after it: the wait no longer holds the main thread, so a
+        // second refresh can arrive during it and has to be queued behind this one.
+        previewBusy = true
         lifecycleScope.launch {
             // The API server may be mid-request. Wait briefly rather than bounce: a preview
             // that quietly does not appear is the bug this whole pass has been about.
-            if (!PipeGuard.acquire("preview", 4000)) {
+            if (!PipeGuard.await("preview", 4000)) {
+                previewBusy = false
+                refreshPending = false
+                refreshPendingForce = false
                 previewNote = pipeBusyMessage()
+                return@launch
+            }
+            // A run started while this waited. It redraws the pane when it ends.
+            if (busy) {
+                PipeGuard.release()
+                previewBusy = false
+                skipRefresh("a run started first")
                 return@launch
             }
             // Someone else has had the pipeline since this screen last used it, so the warm
@@ -2978,7 +3021,6 @@ class MainActivity : ComponentActivity() {
             }
             lastPipeSeq = PipeGuard.sequence
 
-            previewBusy = true
             previewNote = null
             // Per-frame options onto the WARM pipeline, before the frame is swapped with
             // them. No-ops when nothing is loaded or nothing changed; when the swapper
@@ -3051,6 +3093,12 @@ class MainActivity : ComponentActivity() {
                         return@launch
                     }
                     previewWarm = true
+                    // The chip is on and nothing will be edited: say why, once per load.
+                    if (opts.faceEdit && !NativePipe.hasFaceEditor()) {
+                        appendLog("face editor: " + NativePipe.faceEditorError())
+                        status = getString(R.string.status_editor_unavailable,
+                                           NativePipe.faceEditorError())
+                    }
                     // ⚠ AFTER the init, every time. Native assignments live on the
                     // pipeline and do not survive one being built, so a mode that is on
                     // would come back empty and silently swap everybody.
@@ -4100,10 +4148,13 @@ class MainActivity : ComponentActivity() {
         // Nothing to run with -- the guard the caller's button already relies on, kept so
         // this method cannot be entered with an empty list by any other path.
         if (sources.getOrNull(liveSourceIndex) == null) return
+        // A second tap while the first is still loading would wait for the first.
+        if (liveStarting || liveRunning) return
+        liveStarting = true
         // Read at bind time by the engine, so it must be set before start() and not after.
         live.frontCamera = liveFrontCamera
         lifecycleScope.launch {
-            if (!PipeGuard.acquire("live", 5000)) {
+            if (!PipeGuard.await("live", 5000)) {
                 liveNote = pipeBusyMessage(); return@launch
             }
             // The preview holds a warm pipeline configured for the Swap screen. Live needs
@@ -4266,7 +4317,7 @@ class MainActivity : ComponentActivity() {
                 val sel = NativePipe.takeSelectionBox()
                 liveSelectionBox = if (sel.size >= 5) sel else null
             }
-        }
+        }.invokeOnCompletion { liveStarting = false }
     }
 
     private fun stopLive() {
@@ -4329,8 +4380,10 @@ class MainActivity : ComponentActivity() {
     private fun startPlayer() {
         if (sources.isEmpty()) return
         val tgt = targetFile ?: return
+        if (playerStarting || playerOpen) return
+        playerStarting = true
         lifecycleScope.launch {
-            if (!PipeGuard.acquire("player", 5000)) {
+            if (!PipeGuard.await("player", 5000)) {
                 status = pipeBusyMessage(); return@launch
             }
             // The preview holds a warm pipeline configured for the Swap screen. The player
@@ -4404,7 +4457,7 @@ class MainActivity : ComponentActivity() {
             playerDuration = player.durationMs
             player.play()
             playerPlaying = true
-        }
+        }.invokeOnCompletion { playerStarting = false }
     }
 
     /**
@@ -4450,7 +4503,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             // The run owns the pipeline for its whole length, minutes on a long clip. The
             // API server gets 503 for the duration, which is the honest answer.
-            if (!PipeGuard.acquire("swap", 5000)) {
+            if (!PipeGuard.await("swap", 5000)) {
                 status = pipeBusyMessage()
                 busy = false
                 return@launch
@@ -4648,7 +4701,7 @@ class MainActivity : ComponentActivity() {
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
 
         lifecycleScope.launch {
-            if (!PipeGuard.acquire("swap", 5000)) {
+            if (!PipeGuard.await("swap", 5000)) {
                 status = pipeBusyMessage(); busy = false; return@launch
             }
             val result = withContext(Dispatchers.Default) {
@@ -4806,7 +4859,7 @@ class MainActivity : ComponentActivity() {
         BatchService.start(this)
 
         lifecycleScope.launch {
-            if (!PipeGuard.acquire("batch", 5000)) {
+            if (!PipeGuard.await("batch", 5000)) {
                 status = pipeBusyMessage(); busy = false
                 BatchStatus.end(); BatchService.stop(this@MainActivity)
                 return@launch
