@@ -5346,8 +5346,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { GallerySaver.save(this@MainActivity, file) }
             r.onSuccess {
-                savedUri = it
-                savedPathLabel = "Movies/" + GallerySaver.FOLDER + "/" + file.name
+                val label = "Movies/" + GallerySaver.FOLDER + "/" + file.name
+                // The marker belongs to the result ON SCREEN. The copy of a long clip takes
+                // seconds and nothing holds Swap for it, so a save can end after a newer
+                // run has taken the screen: marking the screen with it called the new
+                // result saved under the old clip's name, and Share sent the old clip.
+                if (outputFile == file) { savedUri = it; savedPathLabel = label }
                 // Remember it against the CLIP as well as the screen, so swiping away and
                 // back does not offer to save it a second time.
                 if (batchQueue.any { q -> q.output == file })
@@ -5355,7 +5359,7 @@ class MainActivity : ComponentActivity() {
                         if (q.output == file) q.copy(savedUri = it) else q
                     }
                 status = getString(R.string.status_saved_movies)
-                toast(getString(R.string.toast_saved_to, savedPathLabel!!))
+                toast(getString(R.string.toast_saved_to, label))
             }.onFailure {
                 status = getString(R.string.status_save_failed, it.message ?: "")
             }
@@ -5379,10 +5383,12 @@ class MainActivity : ComponentActivity() {
                 GallerySaver.saveImage(this@MainActivity, bmp, name)
             }
             r.onSuccess {
-                savedUri = it
-                savedPathLabel = "Pictures/" + GallerySaver.FOLDER + "/" + name
+                val label = "Pictures/" + GallerySaver.FOLDER + "/" + name
+                // As in saveToGallery: only while the pane still shows the picture that
+                // was saved. Every result is a bitmap of its own, so identity says so.
+                if (swappedFrame === bmp) { savedUri = it; savedPathLabel = label }
                 status = getString(R.string.status_saved_pictures)
-                toast(getString(R.string.toast_saved_to, savedPathLabel!!))
+                toast(getString(R.string.toast_saved_to, label))
             }.onFailure {
                 status = getString(R.string.status_save_failed, it.message ?: "")
             }
