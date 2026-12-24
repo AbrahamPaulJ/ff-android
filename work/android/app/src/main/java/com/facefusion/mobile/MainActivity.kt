@@ -2337,15 +2337,20 @@ class MainActivity : ComponentActivity() {
         // to this screen. Its coroutine hands the pipeline back when the thread returns
         // (the finally in runSwap, runPortrait and runBatch).
         cancelRequested = true
-        // Before the preview's own teardown: the pump holds the pipeline this is about to
-        // release, and stop() is what makes it let go.
-        player.stop()
         // An open player owns the pipeline and the guard, and nothing else hands them back
-        // once this screen is gone: the next one found the models busy for good.
+        // once this screen is gone: the next one found the models busy for good. On a
+        // thread of its own, because the pump has to be out of its frame before the
+        // pipeline is freed, and a frame can take longer than this method may block.
+        // (One that is still LOADING hands back by itself: see startPlayer.)
         if (playerOpen && !playerStarting) {
             playerOpen = false
-            NativePipe.release()
-            PipeGuard.release()
+            Thread({
+                player.stop(joinMs = 30_000)
+                NativePipe.release()
+                PipeGuard.release()
+            }, "ffplayer-close").start()
+        } else {
+            player.stop()
         }
         previews.release()
     }
@@ -3076,29 +3081,31 @@ class MainActivity : ComponentActivity() {
             }
             lastPipeSeq = PipeGuard.sequence
 
-            previewNote = null
-            // Per-frame options onto the WARM pipeline, before the frame is swapped with
-            // them. No-ops when nothing is loaded or nothing changed; when the swapper
-            // changed it does nothing and ensureReady below does the reload instead.
-            previews.applyOptions(opts)
-            // Same reasoning, for the lip syncer's driving audio -- decoded once per voice
-            // file (see PreviewEngine.applyVoice), called on every refresh rather than only
-            // at cold warm-up so a voice picked or changed AFTER the preview is already
-            // warm still reaches it. The fps has to match what a real run would index
-            // frames at, or the preview and the eventual output disagree on which mouth
-            // belongs to which timestamp.
-            if (opts.lipSync) {
-                val previewFps = if (opts.outputFps in 1..inputFps) opts.outputFps else inputFps
-                // The SAME trim the run will use: the preview's mel windows must index the
-                // same part of the voice the output does, or the scrubbed mouth and the
-                // rendered mouth would disagree on every frame.
-                previews.applyVoice(voiceFile?.absolutePath,
-                                    (voiceTrimStartMs * 1000).toLong(),
-                                    if (voiceTrimEndMs >= voiceDurationMs) Long.MAX_VALUE
-                                    else (voiceTrimEndMs * 1000).toLong(),
-                                    previewFps.toDouble())
-            }
+            // ⚠ The try starts HERE, before the voice is decoded: that is a suspension point,
+            // and a screen rebuilt during it cancels this coroutine with the guard held.
             try {
+                previewNote = null
+                // Per-frame options onto the WARM pipeline, before the frame is swapped with
+                // them. No-ops when nothing is loaded or nothing changed; when the swapper
+                // changed it does nothing and ensureReady below does the reload instead.
+                previews.applyOptions(opts)
+                // Same reasoning, for the lip syncer's driving audio -- decoded once per voice
+                // file (see PreviewEngine.applyVoice), called on every refresh rather than only
+                // at cold warm-up so a voice picked or changed AFTER the preview is already
+                // warm still reaches it. The fps has to match what a real run would index
+                // frames at, or the preview and the eventual output disagree on which mouth
+                // belongs to which timestamp.
+                if (opts.lipSync) {
+                    val previewFps = if (opts.outputFps in 1..inputFps) opts.outputFps else inputFps
+                    // The SAME trim the run will use: the preview's mel windows must index the
+                    // same part of the voice the output does, or the scrubbed mouth and the
+                    // rendered mouth would disagree on every frame.
+                    previews.applyVoice(voiceFile?.absolutePath,
+                                        (voiceTrimStartMs * 1000).toLong(),
+                                        if (voiceTrimEndMs >= voiceDurationMs) Long.MAX_VALUE
+                                        else (voiceTrimEndMs * 1000).toLong(),
+                                        previewFps.toDouble())
+                }
                 val frame = originalFrame ?: previews.frameAt(previewAtMs)?.also {
                     originalFrame = it
                 } ?: run {
@@ -4235,7 +4242,7 @@ class MainActivity : ComponentActivity() {
                     // Swap-only, whatever the Swap screen has on: ~150 ms a face for the
                     // editor is single-digit fps, and the animator moves a still.
                     faceEdit = false, faceAnimate = false, swapEnabled = true)
-            val startError = withContext(Dispatchers.Default) {
+            val startError = try { withContext(Dispatchers.Default) {
                 val models = modelDir()
                 val libDir = applicationInfo.nativeLibraryDir
                 if (!NativePipe.init(libDir, libDir, models.absolutePath, opts))
@@ -4277,6 +4284,12 @@ class MainActivity : ComponentActivity() {
                 NativePipe.setFaceAssignEnabled(liveAssignMode)
                 NativePipe.setSwapLargestOnly(liveLargestOnly)
                 null
+            } } catch (t: Throwable) {
+                // The screen was rebuilt while the models loaded (that cancels this
+                // coroutine once the load returns), or the load threw. Either way nothing
+                // below runs, and this is the only place left that can hand back.
+                NativePipe.release(); PipeGuard.release()
+                throw t
             }
             // Left the tab or the app while the models were loading. Both ask stopLive(), and
             // it had nothing to stop yet, so the feed must not start now: behind another
@@ -4484,7 +4497,7 @@ class MainActivity : ComponentActivity() {
             // Swap-only, like Live: the editor at ~150 ms a face cannot keep up with playback.
             val opts = SwapOptions.load(this@MainActivity)
                 .copy(faceEdit = false, faceAnimate = false, swapEnabled = true)
-            val err = withContext(Dispatchers.Default) {
+            val err = try { withContext(Dispatchers.Default) {
                 val models = modelDir()
                 val libDir = applicationInfo.nativeLibraryDir
                 if (!NativePipe.init(libDir, libDir, models.absolutePath, opts))
@@ -4514,6 +4527,11 @@ class MainActivity : ComponentActivity() {
                 registerSources(prepared)?.let { return@withContext it }
                 restoreSwapAssignments()
                 null
+            } } catch (t: Throwable) {
+                // As in startLive: a screen rebuilt during the load, or a load that threw.
+                NativePipe.release(); PipeGuard.release()
+                playerOpen = false
+                throw t
             }
             // Closed while it was still loading. stopPlayer leaves the teardown to this
             // coroutine in that case: the load above was using the pipeline on another
