@@ -126,10 +126,23 @@ object ModelDownload {
 
     fun cancel() { cancelled = true }
 
+    /**
+     * True from the first line of [run] to its last. Not what the UI draws ([running] is
+     * that): it is what stops [reset] from wiping a download that is still going.
+     */
+    private var live = false
+    private val liveLock = Any()
+
     fun reset() {
-        running = false; fileIndex = 0; fileCount = 0; currentName = ""
-        doneBytes = 0; totalBytes = 0; error = null; finished = false; cancelled = false
-        queued = emptySet()
+        synchronized(liveLock) {
+            // DownloadService runs one download and drops a second request. That request
+            // must not zero the first one's progress either, mark it as not running (every
+            // button would offer it again, for the whole download) or take back a Cancel.
+            if (live) return
+            running = false; fileIndex = 0; fileCount = 0; currentName = ""
+            doneBytes = 0; totalBytes = 0; error = null; finished = false; cancelled = false
+            queued = emptySet()
+        }
     }
 
     /** True when the connection is metered, so the caller can warn before spending ~275 MB. */
@@ -254,8 +267,11 @@ object ModelDownload {
      */
     fun run(dir: File, chain: String, only: Set<String>? = null,
             onTick: () -> Unit): String? {
-        cancelled = false
-        error = null; finished = false; running = true
+        synchronized(liveLock) {
+            live = true
+            cancelled = false
+            error = null; finished = false; running = true
+        }
         try {
             val (tier, published) = try {
                 manifestFor(chain)
@@ -335,10 +351,13 @@ object ModelDownload {
             finished = true
             return null
         } finally {
-            running = false
-            // Cleared with running, not left behind: a stale queue would keep a row
-            // labelled "Downloading" after the download it belonged to had ended.
-            queued = emptySet()
+            synchronized(liveLock) {
+                live = false
+                running = false
+                // Cleared with running, not left behind: a stale queue would keep a row
+                // labelled "Downloading" after the download it belonged to had ended.
+                queued = emptySet()
+            }
             onTick()
         }
     }

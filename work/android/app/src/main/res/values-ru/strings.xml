@@ -282,6 +282,7 @@
     <string name="toast_models_ready">Модели готовы</string>
     <string name="toast_download_done">Загрузка завершена</string>
     <string name="toast_download_failed">Ошибка загрузки: %1$s</string>
+    <string name="toast_download_busy">Загрузка уже идёт. Повторите, когда она закончится.</string>
     <string name="status_frame_saved">Кадр сохранён в Pictures/ff-android</string>
     <string name="status_save_failed">Не удалось сохранить: %1$s</string>
     <string name="status_save_frame_failed">Не удалось сохранить кадр: %1$s</string>

@@ -2188,9 +2188,11 @@ class MainActivity : ComponentActivity() {
                                 TextButton({
                                     confirmModel = null
                                     // The tap was an ENABLE; the download is only what was
-                                    // in the way.
-                                    enableAfterDownload = model
-                                    onDownloadTapped(ModelPaths.filesFor(tier, model))
+                                    // in the way. Only for a request that was taken: one
+                                    // refused because another download is running must not
+                                    // change which stage that other one switches on.
+                                    if (onDownloadTapped(ModelPaths.filesFor(tier, model)))
+                                        enableAfterDownload = model
                                 }) {
                                     Text(stringResource(R.string.proc_get_confirm))
                                 }
@@ -2654,7 +2656,14 @@ class MainActivity : ComponentActivity() {
      *   A Settings row passes its own files, which is the ONLY way to reach the enhancer
      *   and the lip syncer -- the null path excludes them by name.
      */
-    private fun onDownloadTapped(only: List<String>? = null) {
+    private fun onDownloadTapped(only: List<String>? = null): Boolean {
+        // One download at a time: the service drops a second request without a word. Said
+        // here instead, and before the request can replace what the running download will
+        // report when it ends. False when the request was not taken.
+        if (ModelDownload.running) {
+            toast(getString(R.string.toast_download_busy))
+            return false
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33)
             askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         // Metered is a warning, not a refusal: the user may have no Wi-Fi and still want it.
@@ -2663,6 +2672,7 @@ class MainActivity : ComponentActivity() {
         // download into the bulk one.
         pendingDownload = only
         if (ModelDownload.isMetered(this)) confirmMetered = true else beginDownload()
+        return true
     }
 
     /** True only between starting a download and reporting that it finished. */

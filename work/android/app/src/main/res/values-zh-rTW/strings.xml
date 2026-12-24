@@ -279,6 +279,7 @@
     <string name="toast_models_ready">模型已就緒</string>
     <string name="toast_download_done">下載完成</string>
     <string name="toast_download_failed">下載失敗：%1$s</string>
+    <string name="toast_download_busy">已有下載正在進行，請等它完成後再試。</string>
     <string name="status_frame_saved">該格已儲存至 Pictures/ff-android</string>
     <string name="status_save_failed">儲存失敗：%1$s</string>
     <string name="status_save_frame_failed">儲存該格失敗：%1$s</string>
