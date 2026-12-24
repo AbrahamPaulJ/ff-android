@@ -31,7 +31,7 @@ class ApiService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            shutdown()
+            shutdown(startId)
             return START_NOT_STICKY
         }
         if (server != null) return START_NOT_STICKY
@@ -87,12 +87,23 @@ class ApiService : Service() {
         super.onDestroy()
     }
 
-    private fun shutdown() {
+    /**
+     * @param startId the id of the STOP command, or -1 when the service is going away
+     *   regardless (onDestroy).
+     *
+     * ⚠ With the id, not a bare stopSelf(). The "reachable from the network" switch
+     * restarts a running server as a STOP with a START right behind it, and both are
+     * queued before either runs. A bare stopSelf() ends the service whatever is queued:
+     * the START still ran, opened the port on the new address, and was then destroyed
+     * with the service, so flipping that switch turned the API off. stopSelf(id) ends the
+     * service only when nothing was asked of it after this command.
+     */
+    private fun shutdown(startId: Int = -1) {
         server?.stop()
         server = null
         running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (startId >= 0) stopSelf(startId) else stopSelf()
     }
 
     private fun notification(text: String): Notification {
