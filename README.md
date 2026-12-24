@@ -143,6 +143,7 @@ The app measures your chip at startup and downloads the matching build.
 | `v73` | 8 Gen 2, 8 Gen 3, and v79 parts other than the SM8750 |
 | `v79` | Snapdragon 8 Elite (SM8750) |
 | `v81` | Snapdragon 8 Elite Gen 5 |
+| `v81s97` | Snapdragon 8 Gen 5 |
 
 The NPU runtime for every Hexagon generation from v68 to v81 ships inside the APK, so
 nothing extra is downloaded to talk to your chip.
@@ -154,7 +155,7 @@ nothing extra is downloaded to talk to your chip.
 
 ## Install the APK
 
-1. Download the APK (about 66 MB) from
+1. Download the APK (about 72 MB) from
    [Releases](https://github.com/AbrahamPaulJ/ff-android/releases).
 2. Install it and open the app.
 3. Tap **Download models**. The app fetches the roughly 420 MB set for your chip from
