@@ -289,6 +289,29 @@ class PreviewEngine {
     }
 
     /**
+     * [invalidate] for a caller that does NOT hold the pipeline: the screen, between two
+     * refreshes.
+     *
+     * [invalidate] frees the native pipeline, and that is only safe while nobody is inside
+     * it. The screen stays usable during a refresh, so one of this engine's own can be on
+     * its thread at this moment; and another owner (the API, a run) may have replaced what
+     * this engine still believes it loaded. So the pipeline is taken first, and when it
+     * cannot be, nothing is touched. Whoever holds it is either this engine's refresh,
+     * whose state must stay true, or someone who took it after this engine last did, which
+     * the next refresh sees through [PipeGuard.sequence] and answers with a reload.
+     *
+     * @return false when the pipeline was in use and was left alone.
+     */
+    fun invalidateIfIdle(): Boolean {
+        // Nothing of ours is loaded: nothing to free, and no reason to look like an owner
+        // to the others that keep a pipeline warm.
+        if (loadedSwapper == null) return true
+        if (!PipeGuard.acquire("preview")) return false
+        try { invalidate() } finally { PipeGuard.release() }
+        return true
+    }
+
+    /**
      * Push per-frame options onto a pipeline that is already loaded.
      *
      * Cheap enough to call unconditionally: it returns immediately when nothing is loaded,
@@ -482,9 +505,14 @@ class PreviewEngine {
         }.getOrElse { Swapped(null, 0, it.message ?: "preview failed") }
     }
 
-    /** Tear everything down. Safe to call repeatedly. */
+    /**
+     * Tear everything down. Safe to call repeatedly.
+     *
+     * Called as the screen goes away, which can be while a refresh or another owner is
+     * still inside the pipeline: see [invalidateIfIdle].
+     */
     fun release() {
-        invalidate()
+        invalidateIfIdle()
         closeTarget()
     }
 

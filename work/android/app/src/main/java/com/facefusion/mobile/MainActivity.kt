@@ -2907,7 +2907,11 @@ class MainActivity : ComponentActivity() {
      * the LAST target after picking a new one.
      */
     private fun invalidatePreview() {
-        previews.invalidate()
+        // Not a bare invalidate(): the Swap button stays enabled while the pane is being
+        // redrawn, and freeing the pipeline here pulled it out from under the frame that
+        // redraw was swapping on another thread. A run that follows waits for the guard
+        // and builds its own pipeline in any case.
+        previews.invalidateIfIdle()
         previewWarm = false
         clearPreviewFrames()
     }
@@ -2955,7 +2959,9 @@ class MainActivity : ComponentActivity() {
         // `hard` is for a model that went away underneath the loaded pipeline. Still not
         // while a swap is reading it: the redraw below re-checks the files and reports the
         // missing one, which is the useful half of tearing it down anyway.
-        if (hard && !previewBusy) previews.invalidate()
+        // "Reading it" is any owner, not only this screen's own redraw: the API keeps its
+        // pipeline for a whole clip, and what this engine remembers loading is long gone.
+        if (hard) previews.invalidateIfIdle()
         // Cold only when the pipeline really has to be rebuilt. `reloads` is false for a
         // per-frame option, whose new value refreshSwapped pushes to the warm pipeline --
         // going cold there would re-decode the source and re-run the gate to change a float.
