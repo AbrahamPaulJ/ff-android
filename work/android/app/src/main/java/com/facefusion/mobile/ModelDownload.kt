@@ -421,7 +421,8 @@ object ModelDownload {
             val length = conn.contentLengthLong
             // Before the .part is touched: a page answered in place of the file is refused
             // here and must not take the bytes of the real one with it.
-            DownloadRules.wrongLength(start, length, e.bytes)?.let {
+            (DownloadRules.wrongLength(start, length, e.bytes)
+                ?: DownloadRules.blindRestart(from, start, length))?.let {
                 return Failure("${e.name}: $it ($host)", retry = false)
             }
             if (start == 0L && from > 0) part.delete()

@@ -35,6 +35,17 @@ object DownloadRules {
     fun bodyStart(from: Long, code: Int): Long = if (code == 206) from else 0L
 
     /**
+     * Null unless an answer would restart a file we asked to continue at [from] without
+     * saying how long it is. [start] is [bodyStart]. [wrongLength] cannot judge such an
+     * answer, and it is what a sign-in or block page looks like when it is sent in chunks,
+     * so it may not replace the bytes already here. A 206, or a first try, is not asked.
+     */
+    fun blindRestart(from: Long, start: Long, length: Long): String? =
+        if (from > 0 && start == 0L && length < 0)
+            "the server did not continue the file and did not say how much it sends"
+        else null
+
+    /**
      * Whether a refusal with [code] means the bytes already in the `.part` are no use.
      *
      * Only a 416 says that: the server has no byte at the offset we asked to continue from,

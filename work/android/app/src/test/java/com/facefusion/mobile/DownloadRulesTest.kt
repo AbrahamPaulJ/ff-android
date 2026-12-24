@@ -52,6 +52,15 @@ class DownloadRulesTest {
         assertNull(DownloadRules.wrongLength(start, checker, checker))
     }
 
+    @Test fun aPageOfUnknownLengthDoesNotReplaceTheBytesAlreadyHere() {
+        // A 200 with no Content-Length, to a request that asked to continue.
+        assertNotNull(DownloadRules.blindRestart(4_000_000, DownloadRules.bodyStart(4_000_000, 200), -1))
+        // The whole file with its length, a real continuation, and a first try are all taken.
+        assertNull(DownloadRules.blindRestart(4_000_000, 0, checker))
+        assertNull(DownloadRules.blindRestart(4_000_000, DownloadRules.bodyStart(4_000_000, 206), -1))
+        assertNull(DownloadRules.blindRestart(0, 0, -1))
+    }
+
     @Test fun aPageThatEndedByItselfIsNotTheStartOfTheFile() {
         assertFalse(DownloadRules.keepShortPart(lengthDeclared = false))
         assertTrue(DownloadRules.keepShortPart(lengthDeclared = true))
