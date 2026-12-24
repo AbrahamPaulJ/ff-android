@@ -378,7 +378,7 @@ class ApiServer(
      * in the gap between those two.
      */
     private fun source(req: Request, out: OutputStream) {
-        val bmp = decode(req.body)
+        val bmp = decode(req.body, MAX_SOURCE_EDGE)
             ?: return respond(out, 400, "application/json", json("error" to "cannot decode image"))
         withPipeline(out, SwapOptions.load(ctx).overrides(req.query), applySource = false) { _ ->
             val gate = ContentGate.inspectStill(bmp)
@@ -414,7 +414,7 @@ class ApiServer(
     private fun swap(req: Request, out: OutputStream) {
         if (sourceBgr == null)
             return respond(out, 409, "application/json", json("error" to "POST /source first"))
-        val bmp = decode(req.body)
+        val bmp = decode(req.body, MAX_TARGET_EDGE)
             ?: return respond(out, 400, "application/json", json("error" to "cannot decode image"))
         withPipeline(out, SwapOptions.load(ctx).overrides(req.query)) { _ ->
             val gate = ContentGate.inspectStill(bmp)
@@ -581,10 +581,13 @@ class ApiServer(
      * request fails with "no face found". That bug was paid for once already on the source
      * picker; it is not being reintroduced on a second entry point.
      */
-    private fun decode(bytes: ByteArray): Bitmap? = runCatching {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, _, _ ->
+    private fun decode(bytes: ByteArray, maxEdge: Int): Bitmap? = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             d.isMutableRequired = true
+            // No larger than the app's own pickers take it: see ApiRules.sampleFor.
+            val s = ApiRules.sampleFor(info.size.width, info.size.height, maxEdge)
+            if (s > 1) d.setTargetSampleSize(s)
         }
     }.getOrNull()
 
@@ -602,6 +605,13 @@ class ApiServer(
          * a clip that long is better fed frame by frame anyway.
          */
         const val MAX_UPLOAD = 512L * 1024 * 1024
+
+        /**
+         * The long edge a photo is decoded at, at most: the same two numbers the screen's
+         * source and target pickers use (MainActivity.MAX_SOURCE_EDGE, MAX_TARGET_EDGE).
+         */
+        const val MAX_SOURCE_EDGE = 2048
+        const val MAX_TARGET_EDGE = 4096
 
         /** What an upload's own file is called in the cache: `api_in_<random>.mp4`. */
         private const val UPLOAD_PREFIX = "api_in_"

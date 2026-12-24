@@ -1,5 +1,6 @@
 package com.facefusion.mobile
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +26,22 @@ class ApiRulesTest {
         // Another port on the same machine is another site.
         assertFalse(ApiRules.sameSite("127.0.0.1:8760", "http://127.0.0.1:9999"))
         assertFalse(ApiRules.sameSite(null, "http://127.0.0.1:8760"))
+    }
+
+    @Test fun aPhotoThatFitsIsDecodedAsItIs() {
+        assertEquals(1, ApiRules.sampleFor(4000, 3000, 4096))
+        assertEquals(1, ApiRules.sampleFor(4096, 4096, 4096))
+        assertEquals(1, ApiRules.sampleFor(1, 1, 2048))
+    }
+
+    @Test fun aLargerOneIsHalvedUntilItFits() {
+        // 50 and 200 megapixel phone photos, as a target.
+        assertEquals(2, ApiRules.sampleFor(8160, 6120, 4096))
+        assertEquals(4, ApiRules.sampleFor(16320, 12240, 4096))
+        // Portrait, as a source: the LONG edge decides.
+        assertEquals(2, ApiRules.sampleFor(3000, 4000, 2048))
+        // What a small file can claim to be.
+        assertEquals(8, ApiRules.sampleFor(20000, 20000, 4096))
     }
 
     @Test fun aPageWithNoSiteOfItsOwnIsRefused() {

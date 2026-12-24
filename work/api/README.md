@@ -70,6 +70,10 @@ its own requests pass.
 
 Bodies are raw bytes, not multipart: the client is `curl --data-binary @file`.
 
+A photo is decoded no larger than the app's own pickers take it: 2048 px on its long edge for
+`/source` and 4096 px for `/swap`, halved until it fits. The PNG that comes back is the size
+that was processed.
+
 Options default to whatever the app's processor settings are set to, per-request overrides in the
 query string: `weight`, `blur`, `detector`, `boost` (1-4), `largest`, `enhancer`,
 `enhance_blend`, `fps`, `swapper`, `lip_sync`, `edit`, `face_edit`.

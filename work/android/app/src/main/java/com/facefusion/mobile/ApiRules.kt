@@ -27,4 +27,20 @@ object ApiRules {
         // included) leaves nothing to compare, which is a refusal.
         return o.substringAfter("://", "") == h
     }
+
+    /**
+     * How far to subsample an image of [w] x [h] on the way in: the power of two that
+     * brings its long edge to [maxEdge] or under, 1 for an image that already fits.
+     *
+     * The rule the app's own pickers decode with, and the server did not: it decoded
+     * whatever arrived at its full size. A few hundred KB of well-compressed PNG can
+     * declare 20000 x 20000 pixels, which is 1.6 GB before the first copy, and an honest
+     * 50 megapixel photo ended in OutOfMemoryError.
+     */
+    fun sampleFor(w: Int, h: Int, maxEdge: Int): Int {
+        require(maxEdge > 0) { "maxEdge" }
+        var s = 1
+        while (maxOf(w, h) / s > maxEdge) s *= 2
+        return s
+    }
 }
