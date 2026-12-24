@@ -6,6 +6,7 @@
 // Covers the swapper, the enhancer and the lip syncer. The face editor and the animator make
 // the same test but need the LivePortrait weights file, so they are not loaded here.
 // Built and run by build_and_test.sh; no models and no phone.
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -29,6 +30,7 @@ std::map<std::string, Model> g_models = {
 };
 std::string g_variant;
 bool g_gateFails = false;
+float g_gateLogit = 0.f;   // the first logit for a picture that passes; the second is 1
 int g_gateRuns = 0;
 }  // namespace
 
@@ -69,7 +71,7 @@ bool execute(Handle h, const std::vector<std::string>&, const std::vector<const 
     ++g_gateRuns;
     if (g_gateFails) return false;
     const bool white = data[0][(size_t)192 * 384 + 192] > 0.9f;
-    outs.push_back(white ? std::vector<float>{3.f, 0.f} : std::vector<float>{0.f, 1.f});
+    outs.push_back(white ? std::vector<float>{3.f, 0.f} : std::vector<float>{g_gateLogit, 1.f});
   } else {                             // the three stages that draw a face
     outs.emplace_back((size_t)3 * 256 * 256, 0.9f);
   }
@@ -144,6 +146,14 @@ int main() {
     g_gateFails = false;
     check(!v.ok, "a checker that fails gives no verdict");
     stages(p, false, "after a failed check");
+
+    for (float bad : {NAN, -INFINITY, INFINITY}) {
+      g_gateLogit = bad;
+      v = p.checkContent(picture(60));
+      g_gateLogit = 0.f;
+      check(v.ok && !std::isfinite(v.score), "the checker runs and its score is not finite");
+      stages(p, false, "after a score of " + std::to_string(bad));
+    }
 
     v = p.checkContent(picture(60));
     check(v.ok && !v.blocked, "the other picture passes");

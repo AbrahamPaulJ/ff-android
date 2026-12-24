@@ -750,8 +750,9 @@ ContentVerdict Pipeline::checkContent(const ffcv::Image& frame) {
   v.blocked = v.score > p_->cfg.nsfwThreshold;
   // THE ONLY PLACE A PIPELINE BECOMES ABLE TO SWAP. Measured, and under the threshold --
   // a graph that failed to run leaves v.ok false and clears nothing, so a broken checker
-  // refuses rather than permits, exactly as the NaN rule does one layer up.
-  if (v.ok && !v.blocked) p_->gateCleared = true;
+  // refuses rather than permits, exactly as the NaN rule does one layer up. A score that is
+  // not a finite number is not a measurement either, whatever the graph reported.
+  if (v.ok && !v.blocked && std::isfinite(v.score)) p_->gateCleared = true;
   return v;
 }
 
