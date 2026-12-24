@@ -19,6 +19,11 @@
 
 namespace ffpipe {
 
+// The step init() is on right now, "lp_gencut load" or "yoloface run", or "" when no init is
+// running. Safe from any thread, and it has to be: a load that hangs never returns, so the
+// only way to name the model is to ask from outside while it is stuck (issues #21, #22).
+std::string initStage();
+
 struct Face {
   float landmark5[10];       // from the detector
   float landmark5_68[10];    // refined by the landmarker, used for every alignment
@@ -119,6 +124,11 @@ struct Config {
   // whole app. The caller is also expected to forget these on an app UPDATE -- the next
   // build may be exactly the one that fixes the tier.
   std::vector<std::string> skipVariants;
+
+  // Why NOT to open the LivePortrait set, or "" to open it when its files are there. It is
+  // 170 MB of graphs that only the editor and the animator use, so a run without either
+  // passes a reason and does not pay for them. Becomes faceEditorError(). Init only.
+  std::string portraitSkip;
 };
 
 // The content gate's answer for ONE frame.

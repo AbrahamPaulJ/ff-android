@@ -518,4 +518,9 @@
     <string name="status_cannot_read_driver">無法讀取驅動影片：%1$s</string>
     <string name="status_running">正在執行…</string>
     <string name="gate_subject_driver_video">驅動影片</string>
+
+    <!-- %1$s is a model step or an underlying reason, which is not translated -->
+    <string name="status_editor_stalled">人臉編輯器的模型在這支手機上停止載入（%1$s）。請完全關閉應用程式後重新開啟：其他功能將不載入這些模型，照常使用。</string>
+    <string name="status_editor_unavailable">人臉編輯器和動畫在這支手機上已關閉：%1$s。如需重試，請在設定中刪除它們的模型並重新下載。</string>
+    <string name="set_download_failed">上次下載失敗：%1$s。請檢查可用儲存空間和網路連線，或在下方選擇另一個來源後重試。</string>
 </resources>

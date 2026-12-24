@@ -20,7 +20,7 @@ import java.io.File
  */
 object GallerySaver {
 
-    /** The app's folder under Movies/ and Pictures/. Saves made before 0.9.42 stay in
+    /** The app's folder under Movies/ and Pictures/. Saves made up to 0.9.41 stay in
      *  the old "FaceFusion" folder; nothing moves them. */
     const val FOLDER = "ff-android"
 

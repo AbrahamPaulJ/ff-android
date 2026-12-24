@@ -219,6 +219,17 @@ object ModelPaths {
         // load the rejected tier first, fail its probe, and fall back, paying a full
         // context load on every launch to re-learn something already written down.
         NativePipe.setSkipTiers(rejectedTiers(ctx).joinToString(","))
+        if (NativePipe.portraitGuard == null)
+            NativePipe.portraitGuard = PortraitGuard(GuardStore(ctx.applicationContext), buildCode(ctx))
+    }
+
+    /** commit(), not apply(): what it records is a load the process may not survive. */
+    private class GuardStore(private val ctx: Context) : PortraitGuard.Store {
+        private val prefs get() = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        override fun get(key: String): String? = prefs.getString(key, null)
+        override fun put(values: Map<String, String>) {
+            prefs.edit().apply { values.forEach { (k, v) -> putString(k, v) } }.commit()
+        }
     }
 
     /**

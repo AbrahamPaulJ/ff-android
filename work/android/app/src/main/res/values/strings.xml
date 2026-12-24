@@ -643,4 +643,9 @@ Turning it off runs your own Swap settings instead. This is experimental: the en
     <string name="status_cannot_read_driver">Cannot read the driver: %1$s</string>
     <string name="status_running">Running…</string>
     <string name="gate_subject_driver_video">the driver video</string>
+
+    <!-- %1$s is a model step or an underlying reason, which is not translated -->
+    <string name="status_editor_stalled">The face editor\'s models stopped loading on this phone (%1$s). Close the app completely and open it again: everything else will then load without them.</string>
+    <string name="status_editor_unavailable">The face editor and animator are off on this phone: %1$s. To try them again, delete their models in Settings and download them again.</string>
+    <string name="set_download_failed">The last download failed: %1$s. Check the free storage and the connection, or pick the other source below, then try again.</string>
 </resources>

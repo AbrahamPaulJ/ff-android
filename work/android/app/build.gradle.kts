@@ -487,8 +487,10 @@ android {
         // 114 = 0.9.40 as released: the same content as 112, numbered above 113 so it
         // installs over the one phone that had it.
         // 115 = models can download from hf-mirror.com (issue #18).
-        versionCode = 116
-        versionName = "0.9.42$variantTag"    // "-dev" == NO content gate
+        // 116 = 0.9.42, the ff-android name and icon: built once, never released.
+        // 117 = the same plus the loading and download fixes (#21, #22, #24) and #23.
+        versionCode = 117
+        versionName = "0.9.43$variantTag"    // "-dev" == NO content gate
         setProperty("archivesBaseName", "ff-android-$versionName")
         manifestPlaceholders["appLabel"] = appLabel
         ndk { abiFilters += "arm64-v8a" }

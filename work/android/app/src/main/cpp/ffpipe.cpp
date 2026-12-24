@@ -41,6 +41,15 @@ static const float kTrackMinScore = 0.85f;
 namespace ffpipe {
 namespace {
 
+std::mutex g_stageMu;
+std::string g_stage;
+void setStage(const std::string& s) {
+  std::lock_guard<std::mutex> lk(g_stageMu);
+  g_stage = s;
+}
+// Cleared on every way out of init, so a finished load never reads as a stuck one.
+struct StageScope { ~StageScope() { setStage(""); } };
+
 double nowMs() {
   using namespace std::chrono;
   return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
@@ -133,6 +142,11 @@ bool probeExecutes(ffnn::Handle h, std::string* why) {
 }
 
 }  // namespace
+
+std::string initStage() {
+  std::lock_guard<std::mutex> lk(g_stageMu);
+  return g_stage;
+}
 
 /**
  * "This face keeps its own." Not a slot index and never indexes anything -- every reader
@@ -328,7 +342,7 @@ Pipeline::Pipeline() = default;
 Pipeline::~Pipeline() {
   if (p_) {
     for (auto h : {p_->n.det, p_->n.fan, p_->n.fan685, p_->n.arc, p_->n.swap, p_->n.lip, p_->n.nsfw,
-                   p_->n.enh})
+                   p_->n.enh, p_->n.lpFeat, p_->n.lpMotion, p_->n.lpGen})
       if (h) ffnn::release(h);
   }
 }
@@ -338,6 +352,8 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
                     const Config& cfg) {
   p_.reset(new Impl());
   p_->cfg = cfg;
+  StageScope stageScope;
+  setStage("runtime start");
 
   // Which RUNTIME, before which model. Auto because the HTP cannot be probed before QNN is
   // started -- asking first and choosing after reports no-NPU on every device.
@@ -410,6 +426,7 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
     // On QNN this is a no-op, since everything runs on the HTP there either way.
     auto open = [&](const char* name,
                     ffnn::Placement place = ffnn::Placement::Default) -> ffnn::Handle {
+      setStage(std::string(name) + " load");
       ffnn::Handle h = ffnn::open(name, place);
       if (!h) err_ = std::string("open ") + name + " (" + tier_ + "): " + ffnn::lastError();
       return h;
@@ -443,11 +460,23 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
     // The face editor: three graphs and a weights file, all or nothing. Opened with plain
     // ffnn::open, not `open`, so an install without it does not leave "open lp_feature"
     // in err_ for a later, unrelated failure to be reported as.
-    p_->n.lpFeat = ffnn::open("lp_feature");
-    p_->n.lpMotion = p_->n.lpFeat ? ffnn::open("lp_motion") : nullptr;
-    p_->n.lpGen = p_->n.lpMotion ? ffnn::open("lp_gencut") : nullptr;
-    editWhy_.clear();
-    if (!p_->n.lpGen) {
+    //
+    // Only when asked for (Config::portraitSkip). Up to 0.9.41 every init opened and ran it
+    // wherever the files were installed, so a phone whose NPU never finished one of these
+    // graphs could not swap a face either, until the files were deleted (issue #22).
+    auto openPortrait = [&](const char* name) -> ffnn::Handle {
+      setStage(std::string(name) + " load");
+      return ffnn::open(name);
+    };
+    editWhy_ = cfg.portraitSkip;
+    if (editWhy_.empty()) {
+      p_->n.lpFeat = openPortrait("lp_feature");
+      p_->n.lpMotion = p_->n.lpFeat ? openPortrait("lp_motion") : nullptr;
+      p_->n.lpGen = p_->n.lpMotion ? openPortrait("lp_gencut") : nullptr;
+    }
+    if (!editWhy_.empty()) {
+      // not asked for, or refused on this phone: the reason is already the answer
+    } else if (!p_->n.lpGen) {
       editWhy_ = "not installed for " + tier_;
     } else if (!p_->lpMlps.load(modelDir + "/lp_mlp_" + tier_ + ".bin", &editWhy_)) {
       // a set without its MLPs cannot edit; the graphs go too
@@ -504,6 +533,7 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
       if (!report.empty()) report += ", ";
       report += pr.name;
       std::string why;
+      setStage(pr.name + " run");
       if (probeExecutes(pr.h, &why)) {
         // "ok (non-finite output)" is a real state and it has to reach the report. It is
         // not fatal here, but it is exactly what an 8 Elite Gen 5 was described as doing
@@ -528,6 +558,7 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
       for (const Probe& pr : {Probe{"lp_feature", p_->n.lpFeat}, Probe{"lp_motion", p_->n.lpMotion},
                               Probe{"lp_gencut", p_->n.lpGen}}) {
         std::string why;
+        setStage(pr.name + " run");
         if (!probeExecutes(pr.h, &why)) {
           editWhy_ = pr.name + " does not execute on " + tier_ + ": " + why;
           break;
@@ -546,6 +577,7 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
     // executes; this proves the thing the gate is actually asked for -- a finite decision
     // statistic out of checkContent's own preprocessing -- and it is the one model where
     // a plausible-but-wrong answer blocks or admits real content.
+    setStage("gate check");
     ffcv::Image probe(64, 64, 3);
     std::fill(probe.data.begin(), probe.data.end(), (uint8_t)128);
     ContentVerdict v = checkContent(probe);

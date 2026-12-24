@@ -153,7 +153,7 @@ object ModelDownload {
     fun manifestFor(chain: String): Pair<String, List<Entry>> {
         val want = chain.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         if (want.isEmpty()) error("no tier requested")
-        val root = JSONObject(URL(base + "manifest.json").readText())
+        val root = JSONObject(readText(base + "manifest.json"))
         val tiers = root.optJSONObject("tiers") ?: JSONObject()
         val tier = want.firstOrNull { tiers.has(it) || root.has(legacyKey(it)) }
             ?: error("no models published for any of " + want.joinToString(", "))
@@ -169,6 +169,27 @@ object ModelDownload {
                   remote)
         }
     }
+
+    /**
+     * A small text file, with time limits. `URL.readText()` has none, so on a network that
+     * accepts the connection and never answers, the download sat on "Preparing" for ever.
+     */
+    private fun readText(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_MS
+            readTimeout = READ_MS
+        }
+        try {
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_OK) error("HTTP $code")
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private const val CONNECT_MS = 30_000
+    private const val READ_MS = 60_000
 
     /**
      * Where a variant lives in the manifest when it is not under `tiers`.
@@ -239,7 +260,8 @@ object ModelDownload {
             val (tier, published) = try {
                 manifestFor(chain)
             } catch (e: Exception) {
-                return fail("Could not read the model list: ${e.message}")
+                return fail("Could not read the model list from ${URL(base).host}: " +
+                            (e.message ?: e.toString()))
             }
 
             // ⚠ REQUIRED ONLY. This used to hand the manifest's whole file list straight to
@@ -288,12 +310,27 @@ object ModelDownload {
             doneBytes = 0
             if (todo.isEmpty()) { finished = true; return null }
 
+            // Before the first byte: a 400 MB file that fails on its last one says nothing
+            // useful, and on a nearly full phone the small files after it fail every time.
+            val need = todo.sumOf { e ->
+                (e.bytes - File(dir, e.name + ".part").length()).coerceAtLeast(0L)
+            }
+            DownloadRules.noSpace(need, dir.usableSpace)?.let { return fail(it) }
+
             for ((i, e) in todo.withIndex()) {
                 if (cancelled) return fail("Cancelled")
                 fileIndex = i + 1
                 currentName = e.name
-                val err = fetch(dir, e, onTick)
-                if (err != null) return fail(err)
+                val before = doneBytes
+                var attempt = 1
+                while (true) {
+                    doneBytes = before
+                    val bad = fetch(dir, e, onTick) ?: break
+                    android.util.Log.w("ffmodels", "try $attempt: ${bad.message}")
+                    if (!bad.retry || attempt >= DownloadRules.ATTEMPTS) return fail(bad.message)
+                    if (!pause(DownloadRules.waitMs(attempt))) return fail("Cancelled")
+                    attempt++
+                }
             }
             finished = true
             return null
@@ -311,13 +348,23 @@ object ModelDownload {
         return msg
     }
 
+    /** Why a file did not arrive, and whether asking again could change that. */
+    private class Failure(val message: String, val retry: Boolean)
+
+    /** False when the user cancelled while waiting. */
+    private fun pause(ms: Long): Boolean {
+        var left = ms
+        while (left > 0 && !cancelled) { Thread.sleep(200); left -= 200 }
+        return !cancelled
+    }
+
     /**
      * One file, resuming a `.part` if there is one.
      *
      * The temp file is only renamed to the real name after its hash matches, so a partial
      * or corrupt download can never present itself to the loader as a model.
      */
-    private fun fetch(dir: File, e: Entry, onTick: () -> Unit): String? {
+    private fun fetch(dir: File, e: Entry, onTick: () -> Unit): Failure? {
         val part = File(dir, e.name + ".part")
         val dest = File(dir, e.name)
         val already = doneBytes
@@ -330,15 +377,17 @@ object ModelDownload {
             var from = if (part.exists()) part.length() else 0L
             if (from == e.bytes) {
                 // Fully transferred last time but never verified.
+                doneBytes = already + from
                 return verifyAndCommit(part, dest, e)
             }
 
             conn = (URL(base + e.remote).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 30_000
-                readTimeout = 60_000
+                connectTimeout = CONNECT_MS
+                readTimeout = READ_MS
                 if (from > 0) setRequestProperty("Range", "bytes=$from-")
             }
             val code = conn.responseCode
+            val host = conn.url.host   // the one that answered, after any redirect
             if (from > 0 && code != HttpURLConnection.HTTP_PARTIAL) {
                 // The server ignored the Range, so the bytes coming back start at zero.
                 // Appending them to the .part would silently corrupt it.
@@ -346,7 +395,11 @@ object ModelDownload {
                 from = 0
             }
             if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL)
-                return "HTTP $code for ${e.name}"
+                return Failure("HTTP $code for ${e.name} from $host",
+                               DownloadRules.retryable(code))
+            DownloadRules.wrongLength(from, conn.contentLengthLong, e.bytes)?.let {
+                return Failure("${e.name}: $it ($host)", retry = false)
+            }
 
             doneBytes = already + from
             conn.inputStream.use { input ->
@@ -354,7 +407,7 @@ object ModelDownload {
                     val buf = ByteArray(1 shl 16)
                     var lastTick = 0L
                     while (true) {
-                        if (cancelled) return "Cancelled"
+                        if (cancelled) return Failure("Cancelled", retry = false)
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
@@ -366,20 +419,25 @@ object ModelDownload {
                     }
                 }
             }
-            if (cancelled) return "Cancelled"
+            if (cancelled) return Failure("Cancelled", retry = false)
             return verifyAndCommit(part, dest, e)
         } catch (t: Throwable) {
             // The .part is KEPT: it is exactly what a resume needs.
-            return "${e.name}: ${t.message ?: t.toString()}"
+            val why = t.message ?: t.toString()
+            if (DownloadRules.diskFull(why))
+                return Failure("${e.name}: the phone's storage is full", retry = false)
+            return Failure("${e.name}: $why", retry = true)
         } finally {
             conn?.disconnect()
         }
     }
 
-    private fun verifyAndCommit(part: File, dest: File, e: Entry): String? {
-        if (part.length() != e.bytes) {
-            part.delete()
-            return "${e.name}: expected ${e.bytes} bytes, got ${part.length()}"
+    private fun verifyAndCommit(part: File, dest: File, e: Entry): Failure? {
+        val len = part.length()
+        if (len != e.bytes) {
+            // Short is a link that closed early, and what arrived is what a resume needs.
+            if (len > e.bytes) part.delete()
+            return Failure("${e.name}: expected ${e.bytes} bytes, got $len", retry = true)
         }
         val md = MessageDigest.getInstance("SHA-256")
         part.inputStream().use { s ->
@@ -394,13 +452,14 @@ object ModelDownload {
         if (!got.equals(e.sha256, ignoreCase = true)) {
             // Not resumable: a hash mismatch means the bytes we have are wrong, not short.
             part.delete()
-            return "${e.name}: checksum mismatch"
+            return Failure("${e.name}: checksum mismatch", retry = true)
         }
         if (e.name.startsWith("nsfw") && !got.equals(PINNED[e.name], ignoreCase = true)) {
             part.delete()
-            return "${e.name}: not a file this app accepts"
+            return Failure("${e.name}: not a file this app accepts", retry = false)
         }
         dest.delete()
-        return if (part.renameTo(dest)) null else "${e.name}: could not be saved"
+        return if (part.renameTo(dest)) null
+               else Failure("${e.name}: could not be saved", retry = false)
     }
 }

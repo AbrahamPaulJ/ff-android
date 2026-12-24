@@ -31,17 +31,50 @@ object NativePipe {
         lipSyncWeight: Float, referenceDistance: Float,
     ): Boolean
 
-    /** Load the pipeline with [opts] applied. */
+    /**
+     * Load the pipeline with [opts] applied. Blocks for the whole load, so never on main.
+     *
+     * [portrait] is whether this run needs the LivePortrait set. Everything else works
+     * without it, so it is opened only for a run that uses it, and not at all on a phone
+     * where opening it has already hung ([PortraitGuard]).
+     */
     fun init(libDir: String, skelDir: String, modelDir: String,
-             opts: SwapOptions = SwapOptions()): Boolean {
+             opts: SwapOptions = SwapOptions(),
+             portrait: Boolean = opts.faceEdit || opts.faceAnimate): Boolean {
         pushFaceEditor(opts)
-        return initEx(libDir, skelDir, modelDir, opts.swapper,
-                      opts.weight, opts.maskBlur, opts.maskPadding.toIntArray(),
-                      opts.detectorScore, opts.landmarkerScore,
-                      opts.pixelBoost, opts.largestOnly,
-                      opts.faceEnhance, opts.enhanceBlend, opts.lipSyncWeight,
-                      opts.referenceDistance)
+        val guard = portraitGuard
+        val refused = if (portrait) guard?.refusal() else null
+        val opens = portrait && refused == null
+        setPortraitSkip(if (opens) "" else refused ?: "not switched on")
+        if (opens) guard?.opening()
+        val watch = LoadWatch({ initStage() }) { stage ->
+            if (opens && PortraitGuard.owns(stage)) guard?.stalled(stage)
+            onStall?.invoke(stage)
+        }
+        try {
+            return initEx(libDir, skelDir, modelDir, opts.swapper,
+                          opts.weight, opts.maskBlur, opts.maskPadding.toIntArray(),
+                          opts.detectorScore, opts.landmarkerScore,
+                          opts.pixelBoost, opts.largestOnly,
+                          opts.faceEnhance, opts.enhanceBlend, opts.lipSyncWeight,
+                          opts.referenceDistance)
+        } finally {
+            watch.close()
+            if (opens) guard?.finished()
+        }
     }
+
+    /** Set once, from [ModelPaths.apply]. Null means every load is allowed. */
+    @Volatile var portraitGuard: PortraitGuard? = null
+
+    /** Told the step a load has been stuck on, from a background thread. */
+    @Volatile var onStall: ((String) -> Unit)? = null
+
+    /** The step a running [init] is on ("lp_gencut load"), or "". From any thread. */
+    @JvmStatic external fun initStage(): String
+
+    /** Why the next [initEx] must not open the LivePortrait set, or "" to open it. */
+    @JvmStatic external fun setPortraitSkip(why: String)
 
     /**
      * The face editor's switch and sliders, PUSHED: native keeps them and applies them to

@@ -30,6 +30,7 @@ std::string g_err;
 std::string g_rejectedTier;
 std::string g_rejectedWhy;
 std::vector<std::string> g_skipTiers;
+std::string g_portraitSkip;
 
 /**
  * The reference face's embedding, kept OUTSIDE the pipeline so it survives init.
@@ -179,6 +180,7 @@ Java_com_facefusion_mobile_NativePipe_initEx(JNIEnv* env, jclass, jstring jLib, 
   // device has already proved it cannot execute. Same reasoning the content gate is
   // written down with, for the same reason.
   cfg.skipVariants = g_skipTiers;
+  cfg.portraitSkip = g_portraitSkip;
 
   bool ok = g_pipe->init(jstr(env, jLib), jstr(env, jSkel), jstr(env, jModels), swapper, cfg);
   // Read BEFORE the reset, and on the success path too. A tier can be rejected and the
@@ -250,6 +252,20 @@ Java_com_facefusion_mobile_NativePipe_setFaceEditor(JNIEnv* env, jclass, jboolea
     applyFaceEditor(cfg);
     g_pipe->updateConfig(cfg);
   }
+}
+
+// Why the next init must not open the face editor's set, or "" to open it
+// (Config::portraitSkip). NativePipe.init sends it before every initEx.
+JNIEXPORT void JNICALL
+Java_com_facefusion_mobile_NativePipe_setPortraitSkip(JNIEnv* env, jclass, jstring jWhy) {
+  g_portraitSkip = jstr(env, jWhy);
+}
+
+// The step a running init is on, or "". Called from another thread while initEx blocks, so
+// it must never touch g_pipe or the QNN lock.
+JNIEXPORT jstring JNICALL
+Java_com_facefusion_mobile_NativePipe_initStage(JNIEnv* env, jclass) {
+  return env->NewStringUTF(ffpipe::initStage().c_str());
 }
 
 // Whether the face editor's set loaded AND executed at init (Pipeline::hasFaceEditor).

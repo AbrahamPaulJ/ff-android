@@ -239,7 +239,7 @@ The models are converted from FaceFusion's and are not uniformly permissive.
 KwaiVGI. See the
 [model repository](https://huggingface.co/AbrahamPJ/facefusion-mobile-models) for details.
 
-Since 0.9.42 the app has its own name and icon, at the request of FaceFusion's author. Releases up
+Since 0.9.43 the app has its own name and icon, at the request of FaceFusion's author. Releases up
 to 0.9.41 were named FaceFusion Mobile and used FaceFusion's icon with permission.
 
 ## Authors

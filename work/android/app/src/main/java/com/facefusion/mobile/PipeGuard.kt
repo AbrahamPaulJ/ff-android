@@ -1,5 +1,6 @@
 package com.facefusion.mobile
 
+import kotlinx.coroutines.delay
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +66,26 @@ object PipeGuard {
         }
         return got
     }
+
+    /**
+     * [acquire] for a coroutine: waits without holding the thread.
+     *
+     * ⚠ The screen must use THIS one. Its callers run on the main thread, where a blocking
+     * wait freezes the app for the whole timeout: five seconds is Android's own limit for
+     * "isn't responding", which is the ANR in issue #21. It also could not work, because
+     * the preview hands the pipeline back from the main thread it was blocking.
+     */
+    suspend fun await(who: String, timeoutMs: Long): Boolean {
+        var left = timeoutMs
+        while (!acquire(who)) {
+            if (left <= 0) return false
+            delay(POLL_MS)
+            left -= POLL_MS
+        }
+        return true
+    }
+
+    private const val POLL_MS = 50L
 
     fun release() {
         holder = null

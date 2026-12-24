@@ -40,6 +40,9 @@ class DownloadService : Service() {
 
         createChannel()
         startForeground(NOTIF_ID, build(getString(R.string.notif_preparing), 0, 0))
+        // One at a time. The button stays live until the first thread is running, and two
+        // threads appending to the same .part leave a file that fails its checksum.
+        if (!active.compareAndSet(false, true)) return START_NOT_STICKY
 
         thread(name = "model-download") {
             // try/finally around the WHOLE run. Without it, anything `run` fails to catch
@@ -58,6 +61,7 @@ class DownloadService : Service() {
                     }
                 }
             } finally {
+                active.set(false)
                 finish(err)
                 stopSelf()
             }
@@ -171,6 +175,7 @@ class DownloadService : Service() {
     }
 
     companion object {
+        private val active = java.util.concurrent.atomic.AtomicBoolean(false)
         private const val CHANNEL = "model_download"
         private const val NOTIF_ID = 1001
         private const val EXTRA_TIERS = "tiers"
