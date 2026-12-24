@@ -378,7 +378,9 @@ class LiveEngine {
             // normal Live path so ordinary preview frames allocate nothing extra.
             val originalOut = if (takeFaceSnapshot) ByteArray(w * h * 3) else null
             val boxesOut = if (wantFaceBoxes) FloatArray(5 * 64) else null
-            val nowMs = System.currentTimeMillis()
+            // Time since boot, not the wall clock: an interval has to be measured on a
+            // clock that only moves forward.
+            val nowMs = android.os.SystemClock.elapsedRealtime()
             val gateNow = !gateThreshold.isNaN() && (nowMs - lastGateMs >= kGateIntervalMs)
             if (gateNow) lastGateMs = nowMs
             val t = System.nanoTime()
