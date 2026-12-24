@@ -353,6 +353,17 @@ fun SettingsScreen(
             Spacer(Modifier.height(6.dp))
         }
 
+        // A failed download used to say so in a toast and nowhere else on this screen, so a
+        // row went from Download to Downloading and back with no reason (issue #24).
+        ModelDownload.error?.takeIf { !ModelDownload.running && it != "Cancelled" }?.let {
+            Text(
+                stringResource(R.string.set_download_failed, it),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
         // Issue #18. Locked while a download runs: switching hosts mid-file would resume
         // one host's .part from the other.
         com.facefusion.mobile.OptionSegments(

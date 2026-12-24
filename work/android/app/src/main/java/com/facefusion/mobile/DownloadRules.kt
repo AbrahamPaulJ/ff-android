@@ -1,0 +1,37 @@
+package com.facefusion.mobile
+
+/** The decisions [ModelDownload] makes, apart from the network and the disk. */
+object DownloadRules {
+
+    /** Tries per file. A dropped link resumes from its `.part`, so a retry costs little. */
+    const val ATTEMPTS = 3
+
+    fun waitMs(attempt: Int): Long = 2_000L * attempt
+
+    /** Left free on top of the files themselves. */
+    const val SPARE_BYTES = 32L * 1024 * 1024
+
+    /** Null when [need] more bytes fit into [free], else a sentence with both numbers. */
+    fun noSpace(need: Long, free: Long): String? =
+        if (need <= 0 || need + SPARE_BYTES <= free) null
+        else "not enough storage: ${mb(need + SPARE_BYTES)} MB needed, ${mb(free)} MB free"
+
+    /**
+     * Null when the server is sending the rest of the file we asked for.
+     *
+     * [length] is the response's Content-Length, or -1 when it did not say. A sign-in or
+     * block page answers 200 with a page of its own, and saying so here beats a checksum
+     * mismatch later.
+     */
+    fun wrongLength(from: Long, length: Long, expected: Long): String? =
+        if (length < 0 || from + length == expected) null
+        else "the server sent ${from + length} bytes, not $expected"
+
+    /** Worth asking again: the server is busy or broke. A 403 or 404 will not change. */
+    fun retryable(code: Int): Boolean = code == 408 || code == 416 || code == 429 || code >= 500
+
+    fun diskFull(message: String): Boolean =
+        message.contains("ENOSPC") || message.contains("No space left")
+
+    private fun mb(bytes: Long) = (bytes + 1048575) / 1048576
+}
