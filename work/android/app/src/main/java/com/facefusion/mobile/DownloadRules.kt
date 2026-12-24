@@ -54,6 +54,19 @@ object DownloadRules {
      */
     fun keepShortPart(lengthDeclared: Boolean): Boolean = lengthDeclared
 
+    /**
+     * The model sets to ask the manifest for, in order, when the request is for files BY
+     * NAME (a Settings row, a processor's prompt) or about them (what is hosted).
+     *
+     * Those names belong to the set the phone is running, [inUse], which is the first of
+     * the [chain] that is on disk and not always the first that is published: a better
+     * set for the chip may have been hosted since. Asked in chain order, the manifest
+     * answered with that other set, where none of the names exist. Settings then offered
+     * no download at all, and a prompt ended in "Not published for tier ...".
+     */
+    fun manifestOrder(inUse: String, chain: List<String>): List<String> =
+        (listOf(inUse) + chain).filter { it.isNotEmpty() }.distinct()
+
     /** Worth asking again: the server is busy or broke. A 403 or 404 will not change. */
     fun retryable(code: Int): Boolean = code == 408 || code == 416 || code == 429 || code >= 500
 

@@ -57,6 +57,17 @@ class DownloadRulesTest {
         assertTrue(DownloadRules.keepShortPart(lengthDeclared = true))
     }
 
+    @Test fun namedFilesAreAskedOfTheSetInUseBeforeABetterOne() {
+        // Running v73, and a better set has been published since it was downloaded.
+        assertEquals(listOf("v73", "v81s97", "v68"),
+                     DownloadRules.manifestOrder("v73", listOf("v81s97", "v73", "v68")))
+        // Already on the best one: the chain as it was.
+        assertEquals(listOf("v81", "v73"), DownloadRules.manifestOrder("v81", listOf("v81", "v73")))
+        assertEquals(listOf("ncnn"), DownloadRules.manifestOrder("ncnn", listOf("ncnn")))
+        // A probe that found nothing adds nothing.
+        assertEquals(listOf("v73"), DownloadRules.manifestOrder("", listOf("v73")))
+    }
+
     @Test fun onlyAnswersThatCanChangeAreAskedAgain() {
         for (c in listOf(408, 416, 429, 500, 503)) assertTrue("$c", DownloadRules.retryable(c))
         for (c in listOf(401, 403, 404, 451)) assertFalse("$c", DownloadRules.retryable(c))

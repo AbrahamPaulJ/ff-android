@@ -1722,6 +1722,10 @@ class MainActivity : ComponentActivity() {
                     // not start one is worse than saying nothing.
                     if (announceDownload) {
                         announceDownload = false
+                        // A download can move the phone to another set (the bulk fetch
+                        // takes the best one published), and what is hosted is listed per
+                        // set: ask again, or its rows offer nothing until the next launch.
+                        refreshHostedFiles()
                         val err = ModelDownload.error
                         // ⚠ "Models ready" is a claim about the REQUIRED set, and it used
                         // to be the only thing said here -- so a one-model download that
@@ -2520,7 +2524,9 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshHostedFiles() = lifecycleScope.launch(Dispatchers.IO) {
         val hosted = runCatching {
-            ModelDownload.manifestFor(tierChain.joinToString(","))
+            // The set in use first: its rows are the ones this answers for.
+            ModelDownload.manifestFor(
+                DownloadRules.manifestOrder(tier, tierChain).joinToString(","))
                 .second.associate { it.name to it.bytes }
         }.getOrDefault(emptyMap())
         withContext(Dispatchers.Main) { hostedFiles = hosted }
@@ -2743,7 +2749,12 @@ class MainActivity : ComponentActivity() {
         // The whole chain, not one tier: the downloader picks the best tier the manifest
         // actually publishes. Handing it only `tier` would fail outright on a chip whose
         // best tier is not hosted yet.
-        DownloadService.start(this, tierChain.joinToString(","), pendingDownload)
+        //
+        // Files asked for BY NAME are named after the set in use, so that set is asked
+        // for first (DownloadRules.manifestOrder). The bulk fetch keeps the chain's order.
+        val order = if (pendingDownload != null) DownloadRules.manifestOrder(tier, tierChain)
+                    else tierChain
+        DownloadService.start(this, order.joinToString(","), pendingDownload)
     }
 
     // ------------------------------------------------------------------ models
