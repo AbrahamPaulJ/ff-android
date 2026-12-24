@@ -2392,6 +2392,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * Free the loaded models ahead of a setting that changes how they are opened.
+     *
+     * False, with the reason in a toast, while a swap, Live, the player, a preview refresh
+     * or the API is using them. The three settings below used to free the pipeline
+     * unasked, and Settings can be opened during a run: that was a use-after-free in the
+     * frame being processed. Taking the guard is also what tells the preview, at its next
+     * refresh, that what it had loaded is gone.
+     */
+    private fun releaseForSetting(): Boolean {
+        if (!PipeGuard.acquire("settings")) {
+            toast(pipeBusyMessage())
+            return false
+        }
+        try { NativePipe.release() } finally { PipeGuard.release() }
+        return true
+    }
+
+    /**
      * Pin the neural runtime, or "" for automatic.
      *
      * ⚠ The ORDER here is not arrangeable. `NativePipe.release()` must run FIRST, while the
@@ -2406,7 +2424,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun onForceBackend(value: String) {
         if (value == forcedBackend) return
-        NativePipe.release()
+        if (!releaseForSetting()) return
         ModelPaths.setForcedBackend(this, value)
         forcedBackend = value
         deviceUi = DeviceUi()
@@ -2429,7 +2447,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun onNcnnGpu(value: String) {
         if (value == ncnnGpu) return
-        NativePipe.release()
+        if (!releaseForSetting()) return
         ModelPaths.setNcnnGpu(this, value)
         ncnnGpu = value
         deviceUi = DeviceUi()
@@ -2441,7 +2459,7 @@ class MainActivity : ComponentActivity() {
     /** The low memory switch. Same order as [onNcnnGpu]: release, persist, re-probe. */
     private fun onLowMemory(value: String) {
         if (value == lowMemory) return
-        NativePipe.release()
+        if (!releaseForSetting()) return
         ModelPaths.setLowMemory(this, value)
         lowMemory = value
         previewOptionsChanged(hard = true)
