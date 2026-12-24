@@ -282,6 +282,9 @@ class LivePlayer {
         audioEnded = false
         endReached = false
         startAudioWhenSeeked = false
+        // The sound first: the join below can last as long as one slow frame, and the clip
+        // must not be heard through it after the player is gone from the screen.
+        runCatching { audio?.let { if (it.isPlaying) it.pause() } }
         thread?.let { t -> runCatching { t.join(joinMs) } }
         thread = null
         runCatching { audio?.stop() }
