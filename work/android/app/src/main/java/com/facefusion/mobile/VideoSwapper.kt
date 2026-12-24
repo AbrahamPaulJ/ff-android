@@ -440,6 +440,9 @@ class VideoSwapper(
         // every earlier one -- they accumulate for the life of the pipeline.
         NativePipe.resetStats()
         var cancelled = false
+        // Where the last frame handed to the encoder sits on the OUTPUT's clock. A
+        // cancelled run ends its soundtrack there too (see the audio below).
+        var lastFrameUs = 0L
         // The last output slot already written, for rate conversion. -1 so slot 0 is free.
         var lastSlot = -1L
 
@@ -517,6 +520,7 @@ class VideoSwapper(
                         onFrame(bgr, outW, outH)
                         feedEncoder(encoder, cropBgr(bgr, outW, outH, encW, encH),
                                     encW, encH, pts - trimStartUs)
+                        lastFrameUs = pts - trimStartUs
                         swapped++
                         onProgress(swapped, expected)
                     }
@@ -545,6 +549,12 @@ class VideoSwapper(
             error(if (cancelled) "cancelled before any frame was written" else "no frames encoded")
         }
 
+        // A cancelled run keeps its frames, and its soundtrack has to end where they do.
+        // Written whole, a clip stopped after ten seconds of a three minute target was a
+        // three minute file: ten seconds of video, then its last frame under the rest of
+        // the sound. One frame past the last one written, so that frame keeps its sound.
+        val audioEndUs = if (cancelled) lastFrameUs + 1_000_000L / fps else Long.MAX_VALUE
+
         // Same principle as addTracks above, one stage later: by this point every frame has
         // been swapped and encoded, so a throw in the copy-through would discard the entire
         // run's NPU work for a soundtrack.  A partial audio track is still a valid MP4 --
@@ -555,6 +565,7 @@ class VideoSwapper(
             // so this is a straight write, with none of the extractor's seek-and-skip.
             val ai = MediaCodec.BufferInfo()
             for (p in pending) {
+                if (p.ptsUs > audioEndUs) break
                 ai.offset = 0
                 ai.size = p.bytes.size
                 ai.presentationTimeUs = p.ptsUs
@@ -579,7 +590,7 @@ class VideoSwapper(
                 while (true) {
                     val n = ae.readSampleData(buf, 0)
                     val pts = ae.sampleTime
-                    if (n < 0 || pts > copyEndUs) break
+                    if (n < 0 || pts > copyEndUs || pts - copyStartUs > audioEndUs) break
                     if (pts >= copyStartUs) {
                         ai.offset = 0; ai.size = n
                         ai.presentationTimeUs = pts - copyStartUs
