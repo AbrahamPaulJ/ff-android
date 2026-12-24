@@ -74,7 +74,10 @@ It is not affiliated with or endorsed by the FaceFusion project. It was formerly
   selfie-style horizontal flip.
 - Takes its inputs from the camera and microphone as well as your files: shoot a source
   face, film a target, or record the voice that drives the lip syncer.
-- Saves to your gallery, or hands a still straight out of the preview.
+- Saves to your gallery, in `Movies/ff-android` and `Pictures/ff-android`, or hands a still
+  straight out of the preview.
+- Says why when a result looks like the target: no face found, nobody chosen for a swap, or a
+  swap that left the face as it was.
 - Lip sync, optionally: redraws the mouth to match a voice you pick (a dub, a different
   take, any audio or video file) at about 1-2 ms per frame on the NPU. Play the voice back
   and trim it first, so only the part you want drives the mouth. It follows the same
@@ -236,8 +239,8 @@ The models are converted from FaceFusion's and are not uniformly permissive.
 KwaiVGI. See the
 [model repository](https://huggingface.co/AbrahamPJ/facefusion-mobile-models) for details.
 
-The app's name and icon are changing to ff-android's own in the next release; earlier releases
-used FaceFusion's icon with permission.
+Since 0.9.42 the app has its own name and icon, at the request of FaceFusion's author. Releases up
+to 0.9.41 were named FaceFusion Mobile and used FaceFusion's icon with permission.
 
 ## Authors
 
