@@ -4467,12 +4467,18 @@ class MainActivity : ComponentActivity() {
                 restoreSwapAssignments()
                 null
             }
-            if (err != null) {
+            // Closed while it was still loading. stopPlayer leaves the teardown to this
+            // coroutine in that case: the load above was using the pipeline on another
+            // thread, and freeing it from the screen pulled it out from under the load.
+            val closed = !playerOpen
+            if (err != null || closed) {
                 // The pipeline goes back before the overlay does, so a failed start cannot
                 // leave the guard held by a player that is not running.
                 NativePipe.release(); PipeGuard.release()
                 playerOpen = false
-                status = getString(R.string.status_failed, err)
+                // What stopPlayer does last: the Swap screen's preview went cold on the way in.
+                if (closed) previewOptionsChanged()
+                else status = getString(R.string.status_failed, err)
                 return@launch
             }
             player.start(tgt.absolutePath) { shot ->
@@ -4512,6 +4518,11 @@ class MainActivity : ComponentActivity() {
         if (!playerOpen) return
         playerOpen = false
         playerPlaying = false
+        // Still loading: startPlayer has the pipeline in use on another thread (the models,
+        // then the content check). Freeing it here was a use-after-free in the load, and
+        // the start then handed the guard back a second time, which let two owners in for
+        // the rest of the process. The start sees playerOpen and tears itself down.
+        if (playerStarting) return
         lifecycleScope.launch {
             withContext(Dispatchers.Default) { player.stop() }
             playerFrame = null
