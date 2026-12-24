@@ -264,7 +264,8 @@ class ApiServer(
     private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray) {
         val reason = when (code) {
             200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"
-            404 -> "Not Found"; 409 -> "Conflict"; 503 -> "Service Unavailable"
+            404 -> "Not Found"; 409 -> "Conflict"; 422 -> "Unprocessable Content"
+            503 -> "Service Unavailable"
             else -> "Internal Server Error"
         }
         val head = StringBuilder("HTTP/1.1 $code $reason\r\n")
