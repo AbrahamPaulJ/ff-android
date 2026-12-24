@@ -3821,6 +3821,10 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (liveRunning) stopLive()
+        // The player does not play behind another app either: its sound went on after
+        // Home, with the pump still swapping frames nobody saw. Paused, as its own button
+        // does, so it is where it was on the way back.
+        if (playerOpen && player.isPlaying) { player.pause(); playerPlaying = false }
     }
 
     private fun toggleLive() {
@@ -4577,8 +4581,11 @@ class MainActivity : ComponentActivity() {
                 if (shot.ended) playerPlaying = false
             }
             playerDuration = player.durationMs
-            player.play()
-            playerPlaying = true
+            // Not when the app was left while this loaded: see onStop.
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                player.play()
+                playerPlaying = true
+            }
         }.invokeOnCompletion { playerStarting = false }
     }
 
