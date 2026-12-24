@@ -281,6 +281,11 @@
     <string name="status_save_frame_failed">保存该帧失败：%1$s</string>
     <string name="status_save_first">请先保存到相册，然后再分享</string>
     <string name="status_no_face">这一帧中没有检测到人脸</string>
+    <string name="status_none_swapped">检测到了人脸，但没有任何一张被设为要替换，因此画面没有变化。</string>
+    <string name="status_swap_unchanged">换脸已运行，但人脸没有变化。如果源和目标不是同一个人，可能是本机计算换脸时出错：请在“设置”中发送错误报告。</string>
+    <string name="status_swap_unchanged_gpu">换脸已运行，但人脸没有变化。如果源和目标不是同一个人，可能是图形芯片计算换脸时出错。请将“设置”&gt;“设备”&gt;“图形芯片”改为 CPU 后重试，速度会较慢。</string>
+    <string name="status_clip_no_face">已完成，但所有帧中都没有检测到人脸，因此视频与目标相同。</string>
+    <string name="status_no_face_source">源图片 %1$d 中没有检测到人脸</string>
     <string name="status_cannot_read_frame">无法读取该帧</string>
     <string name="status_cannot_read_source">无法读取源图片</string>
     <string name="share_swapped_image">分享换脸图片</string>

@@ -724,6 +724,8 @@ ContentVerdict Pipeline::checkContent(const ffcv::Image& frame) {
 std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
                                     bool noTrack) {
   std::vector<Face> faces;
+  analysed_ = true;
+  if (!boxesOnly) effect_ = ffcv::SWAP_NO_FACE;
   const Config& cfg = p_->cfg;
   const int S = cfg.detectorSize;
 
@@ -797,6 +799,7 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
   std::vector<std::vector<float>> out;
   if (!ffnn::execute(p_->n.det, {"input"}, {in.data()}, out)) {
     err_ = std::string("detector: ") + ffnn::lastError();
+    analysed_ = false;
     return faces;
   }
   msDetect += nowMs() - t0;
@@ -938,6 +941,7 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
     std::vector<std::vector<float>> hm;
     if (!ffnn::execute(p_->n.fan, {"input"}, {fin.data()}, hm)) {
       err_ = std::string("landmarker: ") + ffnn::lastError();
+      analysed_ = false;
       return faces;
     }
     msLandmark += nowMs() - t0;
@@ -1010,6 +1014,7 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
     std::vector<std::vector<float>> emb;
     if (!ffnn::execute(p_->n.arc, {"input"}, {rin.data()}, emb)) {
       err_ = std::string("recogniser: ") + ffnn::lastError();
+      analysed_ = false;
       return faces;
     }
     msRecognise += nowMs() - t0;
@@ -1018,6 +1023,13 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
     double nrm = 0;
     for (int i = 0; i < 512; ++i) nrm += (double)f.embedding[i] * f.embedding[i];
     nrm = std::sqrt(nrm);
+    // The same floor the detector has: an identity that is not a number, or is nothing at
+    // all, must not reach the swapper, which would draw a face from it regardless.
+    if (!std::isfinite(nrm) || nrm <= 0.0) {
+      err_ = "recogniser: the identity it returned is not a number";
+      analysed_ = false;
+      return faces;
+    }
     for (int i = 0; i < 512; ++i) f.embeddingNorm[i] = (float)(f.embedding[i] / nrm);
 
     faces.push_back(f);
@@ -1946,7 +1958,10 @@ void Pipeline::setSwapEnabled(bool enabled) {
 }
 
 bool Pipeline::swapAll(ffcv::Image& frame, const std::vector<Face>& faces) {
-  if (!p_->cfg.swapEnabled) return true;
+  // No swap was asked for, so there is nothing about one to report.
+  if (!p_->cfg.swapEnabled) { effect_ = ffcv::SWAP_DONE; return true; }
+  int nSwapped = 0;
+  float change = 0.f;
   if (!p_->haveSource) { err_ = "setSource not called"; return false; }
   // ⚠ NO CHECK, NO SWAP. See Impl::gateCleared. The message never quotes the score.
   if (!p_->gateCleared) {
@@ -2082,10 +2097,18 @@ bool Pipeline::swapAll(ffcv::Image& frame, const std::vector<Face>& faces) {
     // regeneration overwrote nearly everything it had just sharpened.
 
     t0 = nowMs();
+    const float moved = ffcv::cropChange(crop, outCrop);
+    if (!std::isfinite(moved)) {
+      err_ = "swapper: the face it returned is not a picture";
+      return false;
+    }
+    ++nSwapped;
+    change = std::max(change, moved);
     ffcv::pasteBack(frame, outCrop, mask, am);
     msGeom += nowMs() - t0;
     msGeomPaste += nowMs() - t0;
   }
+  effect_ = ffcv::swapEffect((int)faces.size(), nSwapped, change);
   return true;
 }
 

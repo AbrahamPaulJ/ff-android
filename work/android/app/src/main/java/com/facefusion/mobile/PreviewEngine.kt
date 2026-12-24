@@ -30,8 +30,12 @@ class PreviewEngine {
      */
     data class SourceSlot(val tag: Any, val bgr: ByteArray, val width: Int, val height: Int)
 
-    /** What a swap preview produced. [faces] is 0 when nothing was detected. */
-    data class Swapped(val bitmap: Bitmap?, val faces: Int, val error: String? = null)
+    /**
+     * What a swap preview produced. [faces] is 0 when nothing was detected, and [effect] is
+     * the [SwapEffect] of the frame: a bitmap can come back and still be the target.
+     */
+    data class Swapped(val bitmap: Bitmap?, val faces: Int, val error: String? = null,
+                       val effect: Int = SwapEffect.NO_FACE)
 
     // ------------------------------------------------------------------ the target frame
 
@@ -338,6 +342,9 @@ class PreviewEngine {
      * ⚠ [gate] must cover EVERY slot, not just the first. Anything in this list is one tap
      * away from being the face that gets swapped in, so a check that only looked at slot 0
      * would leave the others processed and unexamined.
+     *
+     * [sourceFailed] words the refusal of source photo N (from 1). It is asked BEFORE the
+     * pipeline is dropped, while [NativePipe.lastError] still says why.
      */
     suspend fun ensureReady(
         libDir: String,
@@ -346,6 +353,7 @@ class PreviewEngine {
         slots: List<SourceSlot>,
         activeSource: Int = 0,
         assignEnabled: Boolean = false,
+        sourceFailed: (Int) -> String = { "No face found in source image $it" },
         gate: (suspend () -> String?)? = null,
     ): String? = withContext(Dispatchers.Default) {
         // No source is a valid state only while nothing is being swapped.
@@ -401,8 +409,9 @@ class PreviewEngine {
             // embedding still in place -- so a pipeline that survived a failed source change
             // is one that would swap the PREVIOUS person's face. Reloading is the cheap half
             // of that trade.
+            val why = sourceFailed(1)
             invalidate()
-            return@withContext "No face found in the source image"
+            return@withContext why
         }
         for ((i, slot) in slots.withIndex()) {
             if (i == 0) continue
@@ -410,8 +419,9 @@ class PreviewEngine {
                 // Same trade as the first slot: a half-registered list would leave the
                 // chips and the native slots pointing at different faces, which is worse
                 // than paying for the reload.
+                val why = sourceFailed(i + 1)
                 invalidate()
-                return@withContext "No face found in source image ${i + 1}"
+                return@withContext why
             }
         }
         appliedSlots = tags
@@ -453,9 +463,11 @@ class PreviewEngine {
             val faces = NativePipe.processFrameAt(bgr, w, h, frameIndex)
             if (faces < 0) return@runCatching Swapped(null, 0, NativePipe.lastError())
             if (faces == 0) return@runCatching Swapped(null, 0, null)
+            val effect = NativePipe.swapEffect()
 
             val out = NativePipe.bgrToArgb(bgr, w, h, w, h)
-            Swapped(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888), faces)
+            Swapped(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888), faces,
+                    effect = effect)
         }.getOrElse { Swapped(null, 0, it.message ?: "preview failed") }
     }
 

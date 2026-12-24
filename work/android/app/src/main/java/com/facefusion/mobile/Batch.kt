@@ -24,7 +24,8 @@ data class BatchItem(
     /** Where it landed. Null until it succeeds. */
     val output: File? = null,
     /**
-     * Why it did not land, already a finished sentence for the user.
+     * Why it did not land, or why it landed looking like the target ([SwapEffect]):
+     * already a finished sentence for the user.
      *
      * A refusal carries the gate's own wording here — it is not an error, and the row that
      * shows it must not offer a bug report for a safety check doing its job.

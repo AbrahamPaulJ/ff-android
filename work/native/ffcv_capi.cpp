@@ -114,4 +114,16 @@ void ff_paste_back(uint8_t* frame, int fw, int fh, const float* crop, int cw, in
 
 const float* ff_warp_template(int which) { return warpTemplate(which); }
 
+float ff_crop_change(const uint8_t* before, const float* after, int w, int h) {
+  Image b(w, h, 3);
+  std::memcpy(b.data.data(), before, (size_t)w * h * 3);
+  MatF a(w, h, 3);
+  std::memcpy(a.data.data(), after, (size_t)w * h * 3 * sizeof(float));
+  return cropChange(b, a);
+}
+
+int ff_swap_effect(int faces, int swapped, float change) {
+  return (int)swapEffect(faces, swapped, change);
+}
+
 }  // extern "C"

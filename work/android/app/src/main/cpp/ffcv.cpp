@@ -589,6 +589,26 @@ MatF createBoxMask(int w, int h, float blur, const int padding[4]) {
   return m;
 }
 
+float cropChange(const Image& before, const MatF& after) {
+  if (before.w != after.w || before.h != after.h || before.h <= 0 || before.w <= 0) return 0.f;
+  const int step = std::max(1, before.h / 256);
+  double sum = 0;
+  size_t n = 0;
+  for (int y = 0; y < before.h; y += step) {
+    const uint8_t* b = before.row(y);
+    const float* a = after.data.data() + (size_t)y * after.w * 3;
+    for (int i = 0; i < before.w * 3; ++i) sum += std::fabs((double)a[i] - b[i]);
+    n += (size_t)before.w * 3;
+  }
+  return (float)(sum / (double)n);
+}
+
+SwapEffect swapEffect(int faces, int swapped, float change) {
+  if (faces <= 0) return SWAP_NO_FACE;
+  if (swapped <= 0) return SWAP_NONE_CHOSEN;
+  return change > kUnchangedLevels ? SWAP_DONE : SWAP_UNCHANGED;
+}
+
 void pasteBack(Image& frame, const MatF& crop, const MatF& mask, const Affine& affine) {
   pasteBackRoi(frame, crop, mask, affine, 0, 0, crop.w, crop.h);
 }

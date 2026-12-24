@@ -413,6 +413,11 @@
     <string name="pipe_holder_live">the Live camera</string>
     <string name="pipe_holder_other">another part of the app</string>
     <string name="status_no_face">No face detected in this frame</string>
+    <string name="status_none_swapped">Faces were found, but none of them is set to be swapped, so nothing changed.</string>
+    <string name="status_swap_unchanged">The swap ran, but the face did not change. If the two faces are of different people, this phone may be computing the swap wrong: please send a bug report from Settings.</string>
+    <string name="status_swap_unchanged_gpu">The swap ran, but the face did not change. If the two faces are of different people, the graphics chip may be computing the swap wrong. Set Settings, Device, Graphics chip to CPU and try again: it is slower.</string>
+    <string name="status_clip_no_face">Finished, but no face was found in any frame, so the video is the same as the target.</string>
+    <string name="status_no_face_source">No face found in source photo %1$d</string>
     <string name="status_cannot_read_frame">Could not read that frame</string>
     <string name="status_cannot_read_source">Could not read the source image</string>
     <string name="share_swapped_image">Share swapped image</string>

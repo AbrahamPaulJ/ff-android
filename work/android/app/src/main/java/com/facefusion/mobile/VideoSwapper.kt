@@ -103,6 +103,15 @@ class VideoSwapper(
 
     private var encTrack = -1
 
+    /**
+     * The best any frame of the last [swap] did, a [SwapEffect] number. Below
+     * [SwapEffect.DONE] the finished file shows the target's own faces, and the caller has
+     * to say so: the run itself succeeded and nothing else will.
+     */
+    var effect: Int = SwapEffect.NO_FACE
+        private set
+    private var framesWithFaces = 0
+
     fun swap(inputPath: String, outputPath: String): Result<String> = runCatching {
         // Shadows the constructor property for the rest of this function: `voicePath` means
         // NOTHING when `lipSync` is off, but a caller that toggled Lip Sync off without also
@@ -503,6 +512,8 @@ class VideoSwapper(
                         val faces = NativePipe.processFrameAt(bgr, outW, outH,
                                                               if (syncing) swapped else -1)
                         if (faces < 0) error("native: ${NativePipe.lastError()}")
+                        if (faces > 0) framesWithFaces++
+                        effect = maxOf(effect, NativePipe.swapEffect())
                         onFrame(bgr, outW, outH)
                         feedEncoder(encoder, cropBgr(bgr, outW, outH, encW, encH),
                                     encW, encH, pts - trimStartUs)
@@ -595,7 +606,13 @@ class VideoSwapper(
         if (audioExtractor !== extractor) audioExtractor.release()
         NativePipe.setTrackPeriod(0)
         onLog((if (cancelled) "partial: " else "") +
-              "wrote ${File(outputPath).length() / 1024} KB, $swapped frames")
+              "wrote ${File(outputPath).length() / 1024} KB, $swapped frames, " +
+              "$framesWithFaces with a face")
+        // For a bug report: the finished file alone cannot say which of these it was.
+        when (effect) {
+            SwapEffect.NONE_CHOSEN -> onLog("no face was chosen for a swap in any frame")
+            SwapEffect.UNCHANGED -> onLog("the swapper drew the target's own face in every frame")
+        }
         // The headline number, spelled out rather than left to be divided out of the stage
         // list: this is what a report says when someone is asked how fast it ran.
         val elapsedMs = System.currentTimeMillis() - runStartMs

@@ -523,6 +523,16 @@ class Pipeline {
   bool animate(const ffcv::Image& driver, ffcv::Image& out);
 
   const std::string& error() const { return err_; }
+
+  /**
+   * False when the last analyse() stopped because a model FAILED, as opposed to finding no
+   * face. Both return an empty list, and a caller that cannot tell them apart passes the
+   * target through as if it held nobody.
+   */
+  bool analysed() const { return analysed_; }
+
+  /** What the last frame's swap did. Reset by analyse(), settled by swapAll(). */
+  ffcv::SwapEffect swapEffect() const { return effect_; }
   // Cumulative per-stage milliseconds, for the CLI's report.
   double msDetect = 0, msLandmark = 0, msRecognise = 0, msSwap = 0, msGeom = 0;
   // Separate from msSwap on purpose: the enhancer is the one stage a user can turn
@@ -572,6 +582,8 @@ class Pipeline {
   std::string rejectedWhy_;
   std::string editWhy_;
   bool nsfwQuantised_ = false;
+  bool analysed_ = true;
+  ffcv::SwapEffect effect_ = ffcv::SWAP_NO_FACE;
 };
 
 }  // namespace ffpipe

@@ -284,6 +284,11 @@
     <string name="status_save_frame_failed">儲存該格失敗：%1$s</string>
     <string name="status_save_first">請先儲存至相簿，然後再分享</string>
     <string name="status_no_face">這一格中沒有偵測到人臉</string>
+    <string name="status_none_swapped">偵測到了人臉，但沒有任何一張設為要替換，因此畫面沒有變化。</string>
+    <string name="status_swap_unchanged">換臉已執行，但人臉沒有變化。如果來源和目標不是同一個人，可能是本機計算換臉時出錯：請在「設定」中傳送錯誤報告。</string>
+    <string name="status_swap_unchanged_gpu">換臉已執行，但人臉沒有變化。如果來源和目標不是同一個人，可能是圖形晶片計算換臉時出錯。請將「設定」&gt;「裝置」&gt;「圖形晶片」改為 CPU 後重試，速度會較慢。</string>
+    <string name="status_clip_no_face">已完成，但所有影格中都沒有偵測到人臉，因此影片與目標相同。</string>
+    <string name="status_no_face_source">來源圖片 %1$d 中沒有偵測到人臉</string>
     <string name="status_cannot_read_frame">無法讀取該格</string>
     <string name="status_cannot_read_source">無法讀取來源圖片</string>
     <string name="share_swapped_image">分享換臉圖片</string>

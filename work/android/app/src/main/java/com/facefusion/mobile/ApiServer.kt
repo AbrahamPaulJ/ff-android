@@ -413,6 +413,12 @@ class ApiServer(
                 respond(out, 422, "application/json", json("error" to "no face detected"))
                 return@withPipeline
             }
+            if (NativePipe.swapEffect() == SwapEffect.UNCHANGED) {
+                // Same reason: a 200 would be the target handed back as a result.
+                respond(out, 422, "application/json",
+                        json("error" to "the swap ran but the face did not change"))
+                return@withPipeline
+            }
             val argb = NativePipe.bgrToArgb(bgr, w, h, w, h)
             val outBmp = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888)
             val png = ByteArrayOutputStream()

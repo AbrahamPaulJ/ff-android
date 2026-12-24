@@ -437,6 +437,15 @@ object NativePipe {
     /** Swaps every face in place; returns the face count, or -1 on error. */
     @JvmStatic external fun processFrame(bgr: ByteArray, w: Int, h: Int): Int
 
+    /**
+     * What the LAST processed frame's swap did, as a [SwapEffect] number.
+     *
+     * A face count above zero does not mean the picture changed: nobody in it may have been
+     * chosen, or the swapper may have drawn the target's own face back. Read it straight
+     * after the frame, on the thread that processed it.
+     */
+    @JvmStatic external fun swapEffect(): Int
+
     /** True when edtalk_<tier>.bin was on the device at init. Gates the UI switch. */
     @JvmStatic external fun hasLipSyncer(): Boolean
 

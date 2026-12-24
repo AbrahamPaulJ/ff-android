@@ -70,6 +70,8 @@ class LivePlayer {
          * from a hang.
          */
         val seeking: Boolean = false,
+        /** What the swap did to this frame, a [SwapEffect] number. */
+        val effect: Int = SwapEffect.NO_FACE,
     )
 
     /** Clip length in ms, from the container. 0 until [start] has opened the file. */
@@ -500,7 +502,8 @@ class LivePlayer {
                                 fpsN = 0
                                 fpsT0 = now
                             }
-                            onShot(Shot(bmp, ptsMs, fps, faces, dropped))
+                            onShot(Shot(bmp, ptsMs, fps, faces, dropped,
+                                        effect = NativePipe.swapEffect()))
                         }
                         // What one frame really costs, end to end, smoothed. Measured
                         // rather than assumed: it moves with the swapper, pixel boost, the

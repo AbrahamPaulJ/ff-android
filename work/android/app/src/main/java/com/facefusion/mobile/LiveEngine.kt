@@ -59,7 +59,9 @@ class LiveEngine {
                     val originalW: Int = 0,
                     val originalH: Int = 0,
                     /** Current boxes in the display bitmap's coordinates. */
-                    val faceBoxes: FloatArray? = null)
+                    val faceBoxes: FloatArray? = null,
+                    /** What the swap did to this frame, a [SwapEffect] number. */
+                    val effect: Int = SwapEffect.NO_FACE)
 
     /** Assign mode asks for boxes every frame; this is only a few floats, not a bitmap. */
     @Volatile var faceBoxesEnabled: Boolean = false
@@ -450,7 +452,8 @@ class LiveEngine {
             // closes the request and avoids copying full-resolution camera pixels again.
             if (takeFaceSnapshot && faces > 0) faceSnapshotRequested = false
             onShot(Shot(bmp, faces, fps, null, Gate.None,
-                        originalOut?.takeIf { faces > 0 }, w, h, boxes))
+                        originalOut?.takeIf { faces > 0 }, w, h, boxes,
+                        effect = NativePipe.swapEffect()))
         } catch (t: Throwable) {
             // A throw on the analyzer thread would otherwise take the stream down silently.
             onShot(Shot(null, 0, fps, "${t.javaClass.simpleName}: ${t.message ?: ""}"))

@@ -255,6 +255,8 @@ class MainActivity : ComponentActivity() {
     private var liveFps by mutableStateOf(0.0)
     private var liveFaces by mutableStateOf(0)
     private var liveNote by mutableStateOf<String?>(null)
+    /** The last "the swap changes nothing" put in [liveNote], so it can be withdrawn. */
+    @Volatile private var liveUnchangedNote: String? = null
     /**
      * Whether the detector's boxes are drawn over the ORIGINAL pane, and what they are.
      *
@@ -895,11 +897,11 @@ class MainActivity : ComponentActivity() {
         }
         val first = prepared.slots.first()
         if (!NativePipe.setSource(first.bgr, first.width, first.height))
-            return "source: ${NativePipe.lastError()}"
+            return SwapEffect.sourceNote(this, 1)
         for ((i, slot) in prepared.slots.withIndex()) {
             if (i == 0) continue
             if (NativePipe.addSource(slot.bgr, slot.width, slot.height) < 0)
-                return "source ${i + 1}: ${NativePipe.lastError()}"
+                return SwapEffect.sourceNote(this, i + 1)
         }
         NativePipe.setActiveSource(swapSourceIndex.coerceIn(0, prepared.slots.lastIndex))
         NativePipe.setFaceAssignEnabled(swapAssignMode)
@@ -1131,7 +1133,7 @@ class MainActivity : ComponentActivity() {
                 // The native slots must stay aligned with this list, so the new face is
                 // registered at the index the row will show it at.
                 else if (NativePipe.addSource(bgr, soft.width, soft.height) < 0)
-                    getString(R.string.status_no_face)
+                    SwapEffect.sourceNote(this@MainActivity, sources.size + 1)
                 else null
             }
             if (refusal != null) { liveNote = refusal; return@launch }
@@ -3031,6 +3033,7 @@ class MainActivity : ComponentActivity() {
                         slots = prepared.slots,
                         activeSource = swapSourceIndex,
                         assignEnabled = swapAssignMode,
+                        sourceFailed = { SwapEffect.sourceNote(this@MainActivity, it) },
                         // The same check runSwap makes, over the same list. Without it the
                         // preview is a complete second processing path with no check on
                         // it, and the check becomes avoidable by never pressing Swap.
@@ -3082,12 +3085,18 @@ class MainActivity : ComponentActivity() {
                                                 " err=" + out.error)
                 when {
                     out.error != null -> { previewNote = out.error; swappedFrame = null }
-                    out.faces == 0 -> {
-                        // processFrame leaves the buffer untouched when it finds nothing, so
-                        // without this the pane would show the ORIGINAL and look like a
-                        // swap that did nothing.
-                        previewNote = getString(R.string.status_no_face)
+                    // A picture equal to the target is never shown as the result: no face,
+                    // nobody chosen, or a swapper that drew the same face back. Each says
+                    // which it was (issue #23).
+                    SwapEffect.frameNote(this@MainActivity, out.effect,
+                                         SwapEffect.othersOn(opts)) != null -> {
+                        val why = SwapEffect.frameNote(this@MainActivity, out.effect,
+                                                       SwapEffect.othersOn(opts))
+                        previewNote = why
                         swappedFrame = null
+                        // The bug report carries the log and not the pane.
+                        if (out.effect == SwapEffect.UNCHANGED)
+                            appendLog("$why  [" + NativePipe.runtimeNote() + "]")
                     }
                     else -> {
                         swappedFrame = out.bitmap; previewNote = null
@@ -4150,7 +4159,8 @@ class MainActivity : ComponentActivity() {
                     val okOne = if (i == 0)
                                     NativePipe.setSource(bgr, soft.width, soft.height)
                                 else NativePipe.addSource(bgr, soft.width, soft.height) >= 0
-                    if (!okOne) return@withContext "no face in source ${i + 1}"
+                    if (!okOne)
+                        return@withContext SwapEffect.sourceNote(this@MainActivity, i + 1)
                 }
                 // A fresh pipeline defaults swapEnabled to true; the switch can be OFF
                 // before the pump ever ran, so the UI's value is pushed onto it here.
@@ -4180,10 +4190,26 @@ class MainActivity : ComponentActivity() {
             // deletes ContentGate.kt: the engine takes a number and knows nothing about the
             // gate, so this single assignment is the whole of what dev has to remove.
             live.gateThreshold = ContentGate.THRESHOLD
+            // Swapped frames that still show the camera's own face, in a row.
+            var unchanged = 0
             live.start(this@MainActivity, this@MainActivity) { shot ->
                 // The analyzer thread hands the result straight to Compose state, which is
                 // safe for snapshot state and avoids a per-frame main-thread post.
                 if (shot.error != null) liveNote = shot.error
+                // A feed that swaps nothing looks exactly like a feed that is not running
+                // the swap. A single frame can be a coincidence, a run of them is not.
+                unchanged = if (shot.effect == SwapEffect.UNCHANGED) unchanged + 1 else 0
+                // Only our own sentence is taken back once a face does change.
+                if (shot.effect == SwapEffect.DONE && liveUnchangedNote != null) {
+                    if (liveNote == liveUnchangedNote) liveNote = null
+                    liveUnchangedNote = null
+                }
+                if (unchanged == SwapEffect.LIVE_STREAK) {
+                    liveUnchangedNote = SwapEffect.frameNote(this@MainActivity, shot.effect)
+                    liveNote = liveUnchangedNote
+                    appendLog("live: the swap changes nothing  [" +
+                              NativePipe.runtimeNote() + "]")
+                }
                 // A refusal, or a check that could not run -- which is also a refusal: `ok`
                 // is ALLOW alone, here as everywhere else. The engine has already stopped
                 // its pump; this releases the pipeline and the camera, and says why.
@@ -4399,6 +4425,9 @@ class MainActivity : ComponentActivity() {
                 playerDropped = shot.dropped
                 playerSeeking = shot.seeking
                 if (shot.error != null) playerNote = shot.error
+                else if (shot.bitmap != null)
+                    playerNote = if (shot.effect == SwapEffect.UNCHANGED)
+                        SwapEffect.frameNote(this@MainActivity, shot.effect) else null
                 if (shot.ended) playerPlaying = false
             }
             playerDuration = player.durationMs
@@ -4446,6 +4475,7 @@ class MainActivity : ComponentActivity() {
         // Deletes the PREVIOUS run's file, not merely the reference to it.
         discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
+        var effect = SwapEffect.DONE
 
         lifecycleScope.launch {
             // The run owns the pipeline for its whole length, minutes on a long clip. The
@@ -4545,7 +4575,7 @@ class MainActivity : ComponentActivity() {
                     // the progress readout can show, and the final tick always lands.
                     var lastProgress = 0L
 
-                    VideoSwapper(
+                    val swapper = VideoSwapper(
                         outputFps = opts.outputFps,
                         outputMaxShortEdge = opts.outputMaxShortEdge,
                         trackPeriod = opts.trackPeriod,
@@ -4581,7 +4611,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onLog = { appendLog(it) },
                         isCancelled = { cancelRequested },
-                    ).swap(tgt!!.absolutePath, out.absolutePath).getOrThrow()
+                    )
+                    swapper.swap(tgt!!.absolutePath, out.absolutePath).getOrThrow()
+                    effect = swapper.effect
 
                     appendLog("total %.1f s".format((System.currentTimeMillis() - t0) / 1000.0))
                     out
@@ -4591,7 +4623,15 @@ class MainActivity : ComponentActivity() {
                 outputFile = it; progress = 1f
                 // The run kept whatever it had when Cancel was pressed, so say which it is.
                 outputPartial = cancelRequested
-                status = getString(R.string.status_done, it.length() / 1024)
+                val nothing = SwapEffect.clipNote(this@MainActivity, effect,
+                                                  SwapEffect.othersOn(opts))
+                when {
+                    nothing == null ->
+                        status = getString(R.string.status_done, it.length() / 1024)
+                    // The one of the three that is a fault, so it offers the bug report.
+                    effect == SwapEffect.UNCHANGED -> failStatus(nothing)
+                    else -> status = nothing
+                }
                 // ⚠ RE-WARM THE PREVIEW. `runSwap` opens with invalidatePreview(), which
                 // clears previewWarm -- and `onTrimChanged` only redraws the swapped pane
                 // `if (previewWarm)`, on the reasoning that the first model load costs
@@ -4894,6 +4934,8 @@ class MainActivity : ComponentActivity() {
                 // created inside the block below, and a cancel mid-encode leaves it there
                 // half-written with nothing referencing it.
                 var partial: File? = null
+                // Why a finished clip still shows the target's own faces, when it does.
+                var note: String? = null
                 val r = withContext(Dispatchers.Default) {
                     runCatching {
                         // Only the visible target is already a file; the queued ones are
@@ -4924,7 +4966,7 @@ class MainActivity : ComponentActivity() {
                         // per-frame onProgress was a 25 Hz recomposition storm over the
                         // whole screen, scroll included.
                         var lastProgress = 0L
-                        VideoSwapper(
+                        val swapper = VideoSwapper(
                             outputFps = opts.outputFps,
                             outputMaxShortEdge = opts.outputMaxShortEdge,
                             trackPeriod = opts.trackPeriod,
@@ -4963,7 +5005,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onLog = { appendLog(it) },
                             isCancelled = { cancelRequested || BatchStatus.cancelled },
-                        ).swap(f.absolutePath, out.absolutePath).getOrThrow()
+                        )
+                        swapper.swap(f.absolutePath, out.absolutePath).getOrThrow()
+                        note = SwapEffect.clipNote(this@MainActivity, swapper.effect,
+                                                   SwapEffect.othersOn(opts))
                         // On THIS thread, while it is already off the main one: a retriever
                         // call in the state update below would stutter the list exactly as
                         // the next clip starts encoding.
@@ -4977,7 +5022,8 @@ class MainActivity : ComponentActivity() {
                     if (j != i) it else r.fold(
                         { (f, th) ->
                             done++
-                            it.copy(state = BatchState.Done, output = f, thumb = th)
+                            it.copy(state = BatchState.Done, output = f, thumb = th,
+                                    detail = note)
                         },
                         { e ->
                             when {

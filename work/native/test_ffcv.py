@@ -54,6 +54,11 @@ ff.ff_warp_face_by_bbox.argtypes = [P(ctypes.c_uint8), ctypes.c_int, ctypes.c_in
 ff.ff_create_area_mask.argtypes = [ctypes.c_int, ctypes.c_int, P(ctypes.c_float),
                                    ctypes.c_int, P(ctypes.c_float)]
 
+ff.ff_crop_change.argtypes = [P(ctypes.c_uint8), P(ctypes.c_float), ctypes.c_int, ctypes.c_int]
+ff.ff_crop_change.restype = ctypes.c_float
+ff.ff_swap_effect.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_float]
+ff.ff_swap_effect.restype = ctypes.c_int
+
 # Keep every buffer handed to C alive for the whole test: binding the array to `_` lets
 # it be freed on the next assignment while the pointer is still in flight.
 _LIVE = []
@@ -331,8 +336,49 @@ def test_lipsync_crop():
            0.0, '%')
 
 
+def expect(name, got, want):
+    if got != want:
+        FAILURES.append(name)
+    print('  %-34s %10s %-6s %s (want %s)' % (name, got, '', 'OK ' if got == want else 'FAIL',
+                                              want))
+
+
+def test_swap_effect():
+    # Issue #23: a swap that changed nothing was shown as a finished one.
+    print('swap effect')
+    NO_FACE, NONE_CHOSEN, UNCHANGED, DONE = range(4)
+
+    def change(before, after):
+        h, w = before.shape[:2]
+        _, bp = cp(before, numpy.uint8)
+        _, ap = cp(after, numpy.float32)
+        return ff.ff_crop_change(bp, ap, w, h)
+
+    face = (rng.random((256, 256, 3)) * 200).astype(u8)
+    same = face.astype(f32)
+    report('crop change, identical', change(face, same), 0.0, 'LSB')
+    moved = same + 20
+    report('crop change vs numpy', abs(change(face, moved) - 20.0), 1e-3, 'LSB')
+    # Pixel boost: only 256 rows are read, whatever the crop.
+    big = (rng.random((1024, 1024, 3)) * 200).astype(u8)
+    shifted = big.astype(f32) - 7
+    report('crop change, boosted crop', abs(change(big, shifted) - 7.0), 1e-3, 'LSB')
+    broken = same.copy()
+    broken[128, 7, 1] = numpy.nan
+    expect('crop change, not a number', bool(numpy.isnan(change(face, broken))), True)
+
+    expect('no face in the frame', ff.ff_swap_effect(0, 0, 0.0), NO_FACE)
+    expect('faces, none chosen', ff.ff_swap_effect(2, 0, 0.0), NONE_CHOSEN)
+    expect('swapped, same picture', ff.ff_swap_effect(1, 1, change(face, same)), UNCHANGED)
+    # Rounding alone must not count as a swap.
+    expect('swapped, half a level', ff.ff_swap_effect(1, 1, change(face, same + 0.5)), UNCHANGED)
+    expect('swapped, new face', ff.ff_swap_effect(1, 1, change(face, moved)), DONE)
+    # A clip's outcome is the best of its frames, so the order is part of the contract.
+    expect('order', NO_FACE < NONE_CHOSEN < UNCHANGED < DONE, True)
+
+
 for t in (test_affine_helpers, test_warp_and_resize, test_nms, test_heatmaps,
-          test_landmark_helpers, test_mask_and_paste, test_lipsync_crop):
+          test_landmark_helpers, test_mask_and_paste, test_lipsync_crop, test_swap_effect):
     t()
 
 print('\n' + ('ALL CHECKS PASSED' if not FAILURES else 'FAILED: ' + ', '.join(FAILURES)))

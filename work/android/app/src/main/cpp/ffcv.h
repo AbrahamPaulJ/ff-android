@@ -168,6 +168,24 @@ enum FaceMaskArea { AREA_UPPER_FACE = 0, AREA_LOWER_FACE = 1, AREA_MOUTH = 2 };
 // FIRST, which truncates toward zero; that is upstream's and it moves the hull.
 MatF createAreaMask(int w, int h, const float* landmark68, FaceMaskArea area);
 
+// ---------------------------------------------------------------- did the swap do anything
+
+// Mean absolute difference, in 0..255 levels, between the face as it was cropped and the
+// face a graph drew for it. Sampled on at most 256 rows, so pixel boost costs no more than
+// a plain swap. NaN when the graph returned something that is not a number.
+float cropChange(const Image& before, const MatF& after);
+
+// What a swap did to one frame. ORDERED: the best outcome of a clip is the max over its
+// frames. Kotlin reads the same four numbers (SwapEffect.kt).
+enum SwapEffect { SWAP_NO_FACE = 0, SWAP_NONE_CHOSEN = 1, SWAP_UNCHANGED = 2, SWAP_DONE = 3 };
+
+// At or below this many levels the "swapped" face is the target's own face.
+constexpr float kUnchangedLevels = 1.0f;
+
+// `swapped` faces out of `faces` went through the swapper; `change` is the largest
+// cropChange among them.
+SwapEffect swapEffect(int faces, int swapped, float change);
+
 // ---------------------------------------------------------------- warp templates
 
 // facefusion/face_helper.py:10. `which`: 0=arcface_112_v2, 1=arcface_128, 2=ffhq_512

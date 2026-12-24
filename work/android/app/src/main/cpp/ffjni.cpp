@@ -924,7 +924,9 @@ Java_com_facefusion_mobile_NativePipe_addSource(JNIEnv* env, jclass, jbyteArray 
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
-  return (jint)g_pipe->addSource(img);
+  const int slot = g_pipe->addSource(img);
+  if (slot < 0) g_err = g_pipe->error();   // or the caller reports whatever failed before it
+  return (jint)slot;
 }
 
 JNIEXPORT void JNICALL
@@ -983,6 +985,7 @@ Java_com_facefusion_mobile_NativePipe_portraitFrame(JNIEnv* env, jclass, jbyteAr
   }
   // noTrack: these frames are not a filmed sequence the tracker could follow.
   auto faces = g_pipe->analyse(img, false, /*noTrack=*/true);
+  if (!g_pipe->analysed()) { g_err = g_pipe->error(); return -1; }
   if (!faces.empty()) {
     if (!g_pipe->editFaces(img, faces)) { g_err = g_pipe->error(); return -1; }
     if (frameIndex >= 0 && g_pipe->hasLipSyncer() && g_pipe->melWindowTotal() > 0 &&
@@ -1004,6 +1007,9 @@ Java_com_facefusion_mobile_NativePipe_processFrame(JNIEnv* env, jclass, jbyteArr
   ffcv::Image img(w, h, 3);
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   auto faces = g_pipe->analyse(img);
+  // A model that failed is not a frame with nobody in it. Without this the caller is told
+  // "no face" and hands the target back as the result.
+  if (!g_pipe->analysed()) { g_err = g_pipe->error(); return -1; }
   if (!faces.empty()) {
     if (!g_pipe->swapAll(img, faces)) { g_err = g_pipe->error(); return -1; }
     if (!g_pipe->editFaces(img, faces)) { g_err = g_pipe->error(); return -1; }
@@ -1013,6 +1019,12 @@ Java_com_facefusion_mobile_NativePipe_processFrame(JNIEnv* env, jclass, jbyteArr
     env->SetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (const jbyte*)img.data.data());
   }
   return (jint)faces.size();
+}
+
+/** What the last processed frame's swap did: ffcv::SwapEffect, 0 to 3. */
+JNIEXPORT jint JNICALL
+Java_com_facefusion_mobile_NativePipe_swapEffect(JNIEnv*, jclass) {
+  return g_pipe ? (jint)g_pipe->swapEffect() : 0;
 }
 
 // Whether wav2lip_<tier>.bin was present at init. Same contract as hasEnhancer: it
@@ -1066,6 +1078,7 @@ Java_com_facefusion_mobile_NativePipe_processFrameAt(JNIEnv* env, jclass, jbyteA
   ffcv::Image img(w, h, 3);
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   auto faces = g_pipe->analyse(img);
+  if (!g_pipe->analysed()) { g_err = g_pipe->error(); return -1; }
   if (!faces.empty()) {
     if (!g_pipe->swapAll(img, faces)) { g_err = g_pipe->error(); return -1; }
     // The editor before the lip syncer and the enhancer, which then work on the edited face.
@@ -1406,6 +1419,7 @@ Java_com_facefusion_mobile_NativePipe_liveFrame(JNIEnv* env, jclass,
   // per-person association need accurate boxes. Costs one yoloface per frame while the
   // mode is on -- the price of the feature being correct.
   auto faces = g_pipe->analyse(frame, /*boxesOnly=*/false, /*noTrack=*/g_assignEnabled);
+  if (!g_pipe->analysed()) { g_err = g_pipe->error(); return -1; }
 
   // Assignment taps, consumed HERE on the PRE-SWAP detections: the identity pinned is
   // the real person's, not the swapped result the display will draw. The tap arrives in
