@@ -507,6 +507,7 @@
     <string name="status_live_recording">Recording the live feed.</string>
     <string name="status_live_rec_saved">Recording saved, %1$d frames.</string>
     <string name="status_live_rec_empty">Nothing was recorded.</string>
+    <string name="live_rec_no_sound">The recording was saved without sound: the microphone could not be recorded.</string>
     <string name="live_lens_front">FRONT</string>
     <string name="live_lens_back">BACK</string>
     <string name="live_faces">%1$d face(s)</string>

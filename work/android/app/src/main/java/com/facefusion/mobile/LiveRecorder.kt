@@ -51,6 +51,23 @@ class LiveRecorder(
     val error: String? get() = failed
 
     /**
+     * Why the file has no sound although the microphone was on. Null when it has sound, or
+     * when the microphone was off.
+     *
+     * Kept apart from [failed] on purpose. The sound is a second track, recorded to a file
+     * of its own and put in after the picture is finished. When it is the microphone that
+     * failed, the picture on disk is whole, and [stop] used to delete it all the same: a
+     * recording the user cannot make again, lost to the part of it that mattered least.
+     */
+    @Volatile private var soundLost: String? = null
+    val soundError: String? get() = soundLost
+
+    private fun loseSound(t: Throwable, what: String) {
+        soundLost = what + ": " + (t.message?.ifBlank { null } ?: t.javaClass.simpleName)
+        onLog("recorder: no sound in this recording, $soundLost")
+    }
+
+    /**
      * Set by [stop], and the reason [frame] cannot resurrect a finished recording.
      *
      * ⚠ Ordering alone does not close this. The caller clears `LiveEngine.recorder` before
@@ -116,7 +133,13 @@ class LiveRecorder(
             encW = w; encH = h
             muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             startNs = System.nanoTime()
-            microphone?.start(startNs)
+            // A microphone that will not start costs the sound, not the picture. It was
+            // inside this block's one failure before, so the recording wrote nothing at
+            // all and said "encoder failed" when it was stopped.
+            runCatching { microphone?.start(startNs) }.onFailure {
+                loseSound(it, "the microphone did not start")
+                microphone?.close()
+            }
             onLog("recording ${ew}x${eh} -> ${out.name}")
             true
         }.getOrElse {
@@ -172,10 +195,16 @@ class LiveRecorder(
      * Returns it when there is something worth keeping, null otherwise — and DELETES the
      * file in that case. A zero-frame MP4 is not a recording; leaving it on disk would put
      * an unplayable file in front of the user with no way to tell it from a real one.
+     *
+     * A recording whose SOUND failed is worth keeping: it is returned without the sound
+     * and [soundError] says why.
      */
     fun stop(): File? = synchronized(lock) {
         stopped = true
-        runCatching { microphone?.stop() }.onFailure { failed = it.message ?: "microphone failed" }
+        // The first loss is the one reported: a microphone that never started also fails
+        // to stop, and that second sentence explains nothing.
+        runCatching { microphone?.stop() }
+            .onFailure { if (soundLost == null) loseSound(it, "the microphone failed") }
         val enc = encoder ?: run { microphone?.close(); cleanupFailed(); return null }
         runCatching {
             // EOS through the input queue, then drain until the encoder says it is done.
@@ -198,12 +227,12 @@ class LiveRecorder(
             if (failed != null || frames == 0 || !muxingEverStarted) {
                 cleanupFailed(); return null
             }
-            microphone?.mergeInto(out)
+            // mergeInto writes a file of its own and puts it in this one's place only when
+            // it is whole, so a failure inside it leaves the picture as the encoder ended it.
+            if (soundLost == null)
+                runCatching { microphone?.mergeInto(out) }
+                    .onFailure { loseSound(it, "the sound could not be added") }
             return out
-        } catch (e: Exception) {
-            failed = e.message ?: "audio mux failed"
-            cleanupFailed()
-            return null
         } finally {
             microphone?.close()
         }

@@ -4208,6 +4208,9 @@ class MainActivity : ComponentActivity() {
                     outputPartial = false
                     status = getString(R.string.status_live_rec_saved, rec.frameCount)
                     saveToGallery(out)
+                    // Asked for with sound and kept without it: said where Live says
+                    // things, because the save's own line replaces the status.
+                    if (rec.soundError != null) liveNote = getString(R.string.live_rec_no_sound)
                 }
             }
         }
