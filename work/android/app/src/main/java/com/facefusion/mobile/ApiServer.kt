@@ -96,6 +96,9 @@ class ApiServer(
         s.bind(InetSocketAddress(addr, PORT), 8)
         socket = s
         running.set(true)
+        // Uploads a killed process left behind, and the one shared file older builds wrote.
+        ctx.cacheDir.listFiles { f: File -> f.isFile && f.name.startsWith("api_in") }
+            ?.forEach { it.delete() }
         Thread({ acceptLoop(s) }, "ffapi-accept").apply { isDaemon = true }.start()
         log("API listening on " + (if (allowLan) lanUrl(ctx) else "http://127.0.0.1:$PORT"))
         return s.localPort
@@ -165,6 +168,10 @@ class ApiServer(
             } catch (t: Throwable) {
                 log("500 " + req.path + ": " + describe(t))
                 respond(out, 500, "application/json", json("error" to describe(t)))
+            } finally {
+                // The upload was this request's alone, and it goes when the request does:
+                // answered, refused or failed.
+                req.bodyFile?.delete()
             }
         }
     }
@@ -206,20 +213,32 @@ class ApiServer(
         val len = headers["content-length"]?.toLongOrNull() ?: 0L
 
         // A video goes to disk as it arrives and is never held whole.
-        if (path == "/swap_video") {
+        //
+        // ⚠ ONE FILE PER REQUEST, and only for the request that can use it. This was a single
+        // cacheDir/api_in.mp4, written here BEFORE the pipeline is taken, by either of two
+        // workers: a second upload, or any request for this path with no body at all,
+        // replaced the clip a running job was reading. What a job processes must be the
+        // bytes it was handed, from the first read to the last.
+        if (path == "/swap_video" && method == "POST") {
             if (len > MAX_UPLOAD)
                 throw IllegalArgumentException("upload over ${MAX_UPLOAD / 1048576} MB")
-            val f = File(ctx.cacheDir, "api_in.mp4")
-            var left = len
-            val buf = ByteArray(64 * 1024)
-            f.outputStream().use { o ->
-                while (left > 0) {
-                    val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-                    if (n < 0) throw IllegalStateException(
-                        "client closed with $left of $len bytes to go")
-                    o.write(buf, 0, n)
-                    left -= n
+            val f = File.createTempFile(UPLOAD_PREFIX, ".mp4", ctx.cacheDir)
+            try {
+                var left = len
+                val buf = ByteArray(64 * 1024)
+                f.outputStream().use { o ->
+                    while (left > 0) {
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n < 0) throw IllegalStateException(
+                            "client closed with $left of $len bytes to go")
+                        o.write(buf, 0, n)
+                        left -= n
+                    }
                 }
+            } catch (t: Throwable) {
+                // Half an upload is nobody's: handle() never sees a request to clean up after.
+                f.delete()
+                throw t
             }
             return Request(method, path, query, headers, ByteArray(0), f)
         }
@@ -438,10 +457,9 @@ class ApiServer(
     private fun swapVideo(req: Request, out: OutputStream) {
         if (sourceBgr == null)
             return respond(out, 409, "application/json", json("error" to "POST /source first"))
-        // Already on disk when it was read off the socket; only a tiny body would not be.
-        val inFile = req.bodyFile ?: File(ctx.cacheDir, "api_in.mp4").apply {
-            writeBytes(req.body)
-        }
+        // Already on disk, in a file of its own, when it was read off the socket.
+        val inFile = req.bodyFile
+            ?: return respond(out, 400, "application/json", json("error" to "no clip in the request"))
         val outFile = File(ctx.cacheDir, "api_out.mp4")
         withPipeline(out, SwapOptions.load(ctx).overrides(req.query)) { opts ->
             val gate = ContentGate.inspectClip(inFile)
@@ -574,6 +592,9 @@ class ApiServer(
          * a clip that long is better fed frame by frame anyway.
          */
         const val MAX_UPLOAD = 512L * 1024 * 1024
+
+        /** What an upload's own file is called in the cache: `api_in_<random>.mp4`. */
+        private const val UPLOAD_PREFIX = "api_in_"
 
         /** Long enough for a big upload over USB, short enough to reap a dead client. */
         const val READ_TIMEOUT_MS = 120_000
