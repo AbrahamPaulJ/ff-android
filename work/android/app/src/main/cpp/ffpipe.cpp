@@ -269,9 +269,11 @@ struct Pipeline::Impl {
   /**
    * A content check has RUN on this pipeline and passed -- roadmap 1a.
    *
-   * The invariant: `swapAll` refuses unless this is set, and only `checkContent` can set
-   * it -- by running the graph and scoring below `Config::nsfwThreshold`. A pipeline that
-   * has not been checked does not swap. That is the direction a gate must fail.
+   * The invariant: every stage that changes a frame (`swapAll`, `enhance`, `syncLip`,
+   * `editFaces`, `animate`) refuses unless this is set, and only `checkContent` can set it
+   * -- by running the graph and scoring below `Config::nsfwThreshold`. It is false when
+   * `init` returns, so what sets it is always an input. A pipeline that has not been
+   * checked does not swap. That is the direction a gate must fail.
    *
    * ⚠ Policy is still Kotlin's. The THRESHOLD in Config is a floor, not the policy: Kotlin
    * still owns the sampling rate, the 10%-of-frames video rule, the wording of a refusal
@@ -581,6 +583,8 @@ bool Pipeline::init(const std::string& libDir, const std::string& skelDir,
     ffcv::Image probe(64, 64, 3);
     std::fill(probe.data.begin(), probe.data.end(), (uint8_t)128);
     ContentVerdict v = checkContent(probe);
+    // The probe is ours, not an input: a loaded pipeline starts uncleared.
+    p_->gateCleared = false;
     if (!v.ok || !std::isfinite(v.score)) {
       rejected_ = tier_;
       err_ = "tier " + tier_ + " loaded but does not execute: " + report +
@@ -1812,6 +1816,12 @@ void Pipeline::resetStats() {
 bool Pipeline::syncLip(ffcv::Image& frame, const std::vector<Face>& faces,
                        const float* melWindow) {
   if (!p_ || !p_->n.lip || !melWindow) return true;   // absent is not a failure
+  // Same rule as swapAll, enhance and editFaces: with the swapper off this stage alone
+  // changes the frame. See Impl::gateCleared.
+  if (!p_->gateCleared) {
+    err_ = "content check has not run for this pipeline";
+    return false;
+  }
   const int LS = 512;
   const bool ed = p_->n.lipIsEdtalk;
   const Config& cfg = p_->cfg;

@@ -45,4 +45,14 @@ echo "built $(stat -c%s "$OUT/libffportrait.so") bytes (ffportrait)"
 cd "$HERE" && python test_ffportrait.py
 portrait=$?
 
-exit $(( geometry || audio || portrait ))
+# The real ffpipe.cpp over a stand-in runtime: a loaded pipeline changes no frame before a
+# content check of an input has passed.
+rm -f "$OUT/test_gate_clearance"
+g++ -O1 -std=c++17 -I"$HERE/../android/app/src/main/cpp" \
+    "$HERE/test_gate_clearance.cpp" \
+    "$HERE/../android/app/src/main/cpp/"{ffpipe,ffcv,ffaudio,ffportrait}.cpp \
+    -o "$OUT/test_gate_clearance" -lpthread 2>&1 | head -30
+"$OUT/test_gate_clearance"
+clearance=$?
+
+exit $(( geometry || audio || portrait || clearance ))
