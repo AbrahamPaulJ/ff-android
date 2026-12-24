@@ -2699,7 +2699,15 @@ class MainActivity : ComponentActivity() {
         // ⚠ The request has to survive the dialog. Parking it here rather than in the
         // dialog's lambda is what stops "Continue" from silently turning a one-model
         // download into the bulk one.
-        pendingDownload = only
+        //
+        // No list means the required set, and the two extra swappers are left out of that
+        // by name. When the SELECTED one is all that is missing (its files were deleted, or
+        // the phone moved to another model set), the bulk fetch found nothing to do and
+        // reported nothing, and the overlay stayed however often its button was pressed.
+        pendingDownload = only ?: opts.swapper
+            .takeIf { it != "hyperswap" && ModelPaths.missing(this, tier, it) == listOf(it) }
+            ?.let { ModelPaths.filesFor(tier, it) }
+            ?.takeIf { it.isNotEmpty() }
         if (ModelDownload.isMetered(this)) confirmMetered = true else beginDownload()
         return true
     }
