@@ -2333,9 +2333,20 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         scrubJob?.cancel()
         stopVoicePlayback()
+        // A run still on its thread stops at its next frame: what it was making belonged
+        // to this screen. Its coroutine hands the pipeline back when the thread returns
+        // (the finally in runSwap, runPortrait and runBatch).
+        cancelRequested = true
         // Before the preview's own teardown: the pump holds the pipeline this is about to
         // release, and stop() is what makes it let go.
         player.stop()
+        // An open player owns the pipeline and the guard, and nothing else hands them back
+        // once this screen is gone: the next one found the models busy for good.
+        if (playerOpen && !playerStarting) {
+            playerOpen = false
+            NativePipe.release()
+            PipeGuard.release()
+        }
         previews.release()
     }
 
@@ -4529,10 +4540,14 @@ class MainActivity : ComponentActivity() {
         // the rest of the process. The start sees playerOpen and tears itself down.
         if (playerStarting) return
         lifecycleScope.launch {
-            withContext(Dispatchers.Default) { player.stop() }
-            playerFrame = null
-            NativePipe.release()
-            PipeGuard.release()
+            try {
+                withContext(Dispatchers.Default) { player.stop() }
+            } finally {
+                // Also when this screen goes away while the pump is still being joined.
+                playerFrame = null
+                NativePipe.release()
+                PipeGuard.release()
+            }
             // The Swap screen's preview was invalidated on the way in and its pipeline is
             // gone; this is what warms it again and redraws the swapped pane.
             previewOptionsChanged()
@@ -4564,6 +4579,11 @@ class MainActivity : ComponentActivity() {
                 busy = false
                 return@launch
             }
+            // ⚠ try/finally around everything after the acquire, as runBatch has. This
+            // coroutine lives in lifecycleScope, so an Activity that is recreated mid-run (a
+            // theme or font size change, a fold) CANCELS it, and without this the guard was
+            // never handed back: the new screen found the models busy until a force stop.
+            try {
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val models = modelDir()
@@ -4739,9 +4759,11 @@ class MainActivity : ComponentActivity() {
                     appendLog(it.stackTraceToString().take(700))
                 }
             }
-            NativePipe.release()
-            PipeGuard.release()
-            busy = false
+            } finally {
+                NativePipe.release()
+                PipeGuard.release()
+                busy = false
+            }
         }
     }
 
@@ -4770,6 +4792,8 @@ class MainActivity : ComponentActivity() {
             if (!PipeGuard.await("swap", 5000)) {
                 status = pipeBusyMessage(); busy = false; return@launch
             }
+            // try/finally for the same reason as runSwap: a cancelled run still hands back.
+            try {
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val models = modelDir()
@@ -4862,9 +4886,11 @@ class MainActivity : ComponentActivity() {
                     appendLog(it.stackTraceToString().take(700))
                 }
             }
-            NativePipe.release()
-            PipeGuard.release()
-            busy = false
+            } finally {
+                NativePipe.release()
+                PipeGuard.release()
+                busy = false
+            }
         }
     }
 
