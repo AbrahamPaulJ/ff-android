@@ -4567,7 +4567,8 @@ class MainActivity : ComponentActivity() {
         if (playerStarting) return
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.Default) { player.stop() }
+                // Off the main thread, so it can wait out a slow frame before the release.
+                withContext(Dispatchers.Default) { player.stop(joinMs = 30_000) }
             } finally {
                 // Also when this screen goes away while the pump is still being joined.
                 playerFrame = null

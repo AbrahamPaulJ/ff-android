@@ -267,15 +267,22 @@ class LivePlayer {
         }
     }
 
-    /** Stop the pump and free the audio. Safe to call repeatedly, and from any thread. */
-    fun stop() {
+    /**
+     * Stop the pump and free the audio. Safe to call repeatedly, and from any thread.
+     *
+     * [joinMs] is how long to wait for the pump to leave the frame it is in. The caller
+     * frees the pipeline next, so a caller that can wait must give it a whole frame's worth:
+     * the 1.5 s default is all the main thread can spare, and it is shorter than one frame
+     * on the CPU backend with the enhancer on.
+     */
+    fun stop(joinMs: Long = 1500) {
         stopping = true
         playing = false
         audioSeeking = false
         audioEnded = false
         endReached = false
         startAudioWhenSeeked = false
-        thread?.let { t -> runCatching { t.join(1500) } }
+        thread?.let { t -> runCatching { t.join(joinMs) } }
         thread = null
         runCatching { audio?.stop() }
         runCatching { audio?.release() }
