@@ -4235,8 +4235,13 @@ class MainActivity : ComponentActivity() {
                 NativePipe.setSwapLargestOnly(liveLargestOnly)
                 null
             }
-            if (startError != null) {
-                liveNote = startError
+            // Left the tab or the app while the models were loading. Both ask stopLive(), and
+            // it had nothing to stop yet, so the feed must not start now: behind another
+            // screen, camera on, holding the pipeline the Swap screen then finds busy.
+            val left = screen != Screen.Live ||
+                !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            if (startError != null || left) {
+                if (startError != null) liveNote = startError
                 NativePipe.release(); PipeGuard.release(); return@launch
             }
             liveRunning = true
