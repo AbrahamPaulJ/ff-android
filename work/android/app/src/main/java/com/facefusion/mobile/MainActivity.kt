@@ -4588,7 +4588,7 @@ class MainActivity : ComponentActivity() {
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 player.play()
                 playerPlaying = true
-            }
+            } else player.seekTo(0)   // paused, on its first frame instead of "starting"
         }.invokeOnCompletion { playerStarting = false }
     }
 

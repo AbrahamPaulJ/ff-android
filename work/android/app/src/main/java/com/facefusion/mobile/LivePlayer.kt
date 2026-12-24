@@ -357,6 +357,7 @@ class LivePlayer {
             var bmpIx = 0
 
             val info = MediaCodec.BufferInfo()
+            var fed = false
             var sawInputEOS = false
             var sawOutputEOS = false
             var dropped = 0
@@ -372,7 +373,9 @@ class LivePlayer {
                 val want = seekTargetMs
                 if (want >= 0 && !sawSeekApplied(want)) {
                     extractor.seekTo(want * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                    runCatching { decoder.flush() }
+                    // Not before the decoder was fed: a flush straight after start() loses the
+                    // stream's own headers, and [seekTo] may come before the first frame.
+                    if (fed) runCatching { decoder.flush() }
                     sawInputEOS = false
                     sawOutputEOS = false
                     appliedSeek = want
@@ -416,6 +419,7 @@ class LivePlayer {
                 if (!sawInputEOS) {
                     val inIx = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inIx >= 0) {
+                        fed = true
                         val buf = decoder.getInputBuffer(inIx)!!
                         val n = extractor.readSampleData(buf, 0)
                         if (n < 0) {
