@@ -53,6 +53,12 @@ There is no token. The protection is the bind address:
 The `--es api start` intent can only ever start the loopback server, so no app on the phone
 can quietly open the port to the network.
 
+**A web page is not a caller.** A page open in a browser (on the phone, or on a PC that can
+reach it) can tell that browser to send a request here. The browser names the page in
+`Origin`, and a request whose `Origin` is not this server gets `403` before its body is read.
+Scripts send no `Origin` and are not affected; the built-in page is served by this server, so
+its own requests pass.
+
 ## Endpoints
 
 | | | |
@@ -89,7 +95,7 @@ curl --data-binary "@photo.jpg" "http://127.0.0.1:8760/swap?boost=2&enhancer=1" 
 
 | | |
 |---|---|
-| `403` | the content gate refused. The body carries the sentence and the verdict. |
+| `403` | the content gate refused. The body carries the sentence and the verdict. Also a request sent by a web page on another site (see *No auth*). |
 | `409` | no source set yet: `POST /source` first |
 | `422` | no face in that frame, or a swap that left the face as it was (`error` says which). The buffer is returned untouched by `processFrame`, so this is an explicit answer rather than an unswapped image with a 200 on it. |
 | `500` | something threw. The body names the exception TYPE as well as its message, because MediaCodec's carries an empty one and arrived as `{"error":""}` |

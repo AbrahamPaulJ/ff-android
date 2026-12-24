@@ -151,6 +151,8 @@ class ApiServer(
          * exactly like the server hanging up.
          */
         val bodyFile: File? = null,
+        /** Sent by a page on another site ([ApiRules.sameSite]); its body was not read. */
+        val crossSite: Boolean = false,
     )
 
     private fun handle(conn: Socket) {
@@ -211,6 +213,11 @@ class ApiServer(
 
         val method = parts[0].uppercase()
         val len = headers["content-length"]?.toLongOrNull() ?: 0L
+
+        // Refused BEFORE its body is read: a page that may not use the server must not be
+        // able to make the phone take in half a gigabyte either.
+        if (method != "GET" && !ApiRules.sameSite(headers["host"], headers["origin"]))
+            return Request(method, path, query, headers, ByteArray(0), crossSite = true)
 
         // A video goes to disk as it arrives and is never held whole.
         //
@@ -317,6 +324,8 @@ class ApiServer(
     // ------------------------------------------------------------------ routes
 
     private fun route(req: Request, out: OutputStream) = when {
+        req.crossSite -> respond(out, 403, "application/json",
+                                 json("error" to "this request was sent by a page on another site"))
         req.method == "GET" && req.path == "/" -> page(out)
         req.method == "GET" && req.path == "/health" -> health(out)
         req.method == "POST" && req.path == "/source" -> source(req, out)
