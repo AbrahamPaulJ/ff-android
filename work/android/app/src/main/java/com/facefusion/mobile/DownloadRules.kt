@@ -27,6 +27,17 @@ object DownloadRules {
         if (length < 0 || from + length == expected) null
         else "the server sent ${from + length} bytes, not $expected"
 
+    /**
+     * Whether a `.part` that came out short is worth keeping for the next try.
+     *
+     * Only when the server said how long the body would be: then short means the link
+     * closed early. A body that ended by itself with no length given was a whole answer,
+     * just not our file (a sign-in or block page, sent compressed or in chunks). Kept, the
+     * next try would download the rest of the real file onto the end of that page and fail
+     * its checksum only after the last byte.
+     */
+    fun keepShortPart(lengthDeclared: Boolean): Boolean = lengthDeclared
+
     /** Worth asking again: the server is busy or broke. A 403 or 404 will not change. */
     fun retryable(code: Int): Boolean = code == 408 || code == 416 || code == 429 || code >= 500
 

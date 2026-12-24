@@ -397,7 +397,7 @@ object ModelDownload {
             if (from == e.bytes) {
                 // Fully transferred last time but never verified.
                 doneBytes = already + from
-                return verifyAndCommit(part, dest, e)
+                return verifyAndCommit(part, dest, e, lengthDeclared = true)
             }
 
             conn = (URL(base + e.remote).openConnection() as HttpURLConnection).apply {
@@ -439,7 +439,7 @@ object ModelDownload {
                 }
             }
             if (cancelled) return Failure("Cancelled", retry = false)
-            return verifyAndCommit(part, dest, e)
+            return verifyAndCommit(part, dest, e, lengthDeclared = conn.contentLengthLong >= 0)
         } catch (t: Throwable) {
             // The .part is KEPT: it is exactly what a resume needs.
             val why = t.message ?: t.toString()
@@ -451,11 +451,17 @@ object ModelDownload {
         }
     }
 
-    private fun verifyAndCommit(part: File, dest: File, e: Entry): Failure? {
+    /**
+     * [lengthDeclared]: the server said how long the body it just sent would be.
+     */
+    private fun verifyAndCommit(part: File, dest: File, e: Entry,
+                                lengthDeclared: Boolean): Failure? {
         val len = part.length()
         if (len != e.bytes) {
-            // Short is a link that closed early, and what arrived is what a resume needs.
-            if (len > e.bytes) part.delete()
+            // Short after a declared length is a link that closed early, and what arrived
+            // is what a resume needs. A body that ended by itself is not this file at all
+            // (DownloadRules.keepShortPart), and nothing may be continued after it.
+            if (len > e.bytes || !DownloadRules.keepShortPart(lengthDeclared)) part.delete()
             return Failure("${e.name}: expected ${e.bytes} bytes, got $len", retry = true)
         }
         val md = MessageDigest.getInstance("SHA-256")

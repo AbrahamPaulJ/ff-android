@@ -31,6 +31,11 @@ class DownloadRulesTest {
         assertNull(DownloadRules.wrongLength(0, -1, checker))
     }
 
+    @Test fun aPageThatEndedByItselfIsNotTheStartOfTheFile() {
+        assertFalse(DownloadRules.keepShortPart(lengthDeclared = false))
+        assertTrue(DownloadRules.keepShortPart(lengthDeclared = true))
+    }
+
     @Test fun onlyAnswersThatCanChangeAreAskedAgain() {
         for (c in listOf(408, 416, 429, 500, 503)) assertTrue("$c", DownloadRules.retryable(c))
         for (c in listOf(401, 403, 404, 451)) assertFalse("$c", DownloadRules.retryable(c))
