@@ -248,8 +248,21 @@ class PortraitVideo(
             dec.stop(); dec.release(); ex.release()
         }
         if (cancelled) onLog("cancelled after $written frames -- keeping them")
-        val ei = encoder.dequeueInputBuffer(100_000)
-        if (ei >= 0) encoder.queueInputBuffer(ei, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        // The end-of-stream mark has to reach the encoder, or drain(true) never returns.
+        // One try gives up after 100 ms with the input full, so it is asked again, with the
+        // output taken in between: that is what frees an input buffer.
+        var marked = false
+        var tries = 0
+        while (!marked) {
+            val ei = encoder.dequeueInputBuffer(100_000)
+            if (ei >= 0) {
+                encoder.queueInputBuffer(ei, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                marked = true
+            } else {
+                if (++tries > 100) error("the video encoder stopped taking input at the end of the clip")
+                drain(false)
+            }
+        }
         drain(true)
         if (!muxing) {
             encoder.stop(); encoder.release(); muxer.release(); File(outputPath).delete()

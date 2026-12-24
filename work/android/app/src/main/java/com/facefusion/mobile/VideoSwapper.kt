@@ -440,6 +440,9 @@ class VideoSwapper(
         // every earlier one -- they accumulate for the life of the pipeline.
         NativePipe.resetStats()
         var cancelled = false
+        // Whether the end-of-stream mark reached the encoder. The flush below cannot end
+        // without it.
+        var eosQueued = false
         // Where the last frame handed to the encoder sits on the OUTPUT's clock. A
         // cancelled run ends its soundtrack there too (see the audio below).
         var lastFrameUs = 0L
@@ -462,7 +465,7 @@ class VideoSwapper(
                 // video ends.
                 onLog("cancelled after $swapped frames -- keeping them")
                 cancelled = true
-                signalEncoderEOS(encoder)
+                eosQueued = signalEncoderEOS(encoder)
                 sawInputEOS = true
                 sawDecodeEOS = true
                 break
@@ -527,12 +530,23 @@ class VideoSwapper(
                 }
                 val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 decoder.releaseOutputBuffer(outIx, false)
-                if (eos) { sawDecodeEOS = true; signalEncoderEOS(encoder) }
+                if (eos) { sawDecodeEOS = true; eosQueued = signalEncoderEOS(encoder) }
             }
             muxing = drainEncoder(encoder, muxer, muxing, addTracks = addTracks)
         }
         var flushed = false
+        var eosTries = 0
         while (!flushed) {
+            // ⚠ The mark is asked for AGAIN here when the first try did not place it. That
+            // try gives up after 100 ms with the encoder's input full (feedEncoder logs the
+            // same stall as a dropped frame), and without the mark this loop never ended:
+            // a finished run sat at its last frame, one core busy, until the app was
+            // killed. Draining in between is what frees an input buffer.
+            if (!eosQueued) {
+                eosQueued = signalEncoderEOS(encoder)
+                if (!eosQueued && ++eosTries > 100)
+                    error("the video encoder stopped taking input at the end of the clip")
+            }
             muxing = drainEncoder(encoder, muxer, muxing, addTracks = addTracks) { flushed = true }
         }
 
@@ -806,9 +820,12 @@ class VideoSwapper(
         return out
     }
 
-    private fun signalEncoderEOS(encoder: MediaCodec) {
+    /** False when the encoder had no input buffer free for the mark: ask again. */
+    private fun signalEncoderEOS(encoder: MediaCodec): Boolean {
         val ix = encoder.dequeueInputBuffer(100_000)
-        if (ix >= 0) encoder.queueInputBuffer(ix, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        if (ix < 0) return false
+        encoder.queueInputBuffer(ix, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        return true
     }
 
     private fun imageToBgr(image: android.media.Image, w: Int, h: Int): ByteArray {
