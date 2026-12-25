@@ -609,6 +609,12 @@ class MainActivity : ComponentActivity() {
      */
     private var hostedFiles by mutableStateOf<Map<String, Long>>(emptyMap())
 
+    /**
+     * The last manifest that was read. A read that fails (no network, source blocked) falls
+     * back to it: that is when somebody needs the button to try again.
+     */
+    @Volatile private var lastManifest: org.json.JSONObject? = null
+
     /** A better model set published for this chip since the one in use was fetched. */
     private var setOffer by mutableStateOf<ModelDownload.Offer?>(null)
 
@@ -1757,12 +1763,14 @@ class MainActivity : ComponentActivity() {
                     // here: the loop also exits on the first composition of an install that
                     // already has its models, and announcing a download to someone who did
                     // not start one is worse than saying nothing.
+                    // A download can move the phone to another set, and what is hosted is
+                    // listed per set: ask again, or its rows offer nothing until the next
+                    // launch. For any download that ended in this process, not only one this
+                    // screen started: the screen may have been rebuilt while it ran.
+                    if (announceDownload || ModelDownload.finished || ModelDownload.error != null)
+                        refreshHostedFiles()
                     if (announceDownload) {
                         announceDownload = false
-                        // A download can move the phone to another set (the bulk fetch
-                        // takes the best one published), and what is hosted is listed per
-                        // set: ask again, or its rows offer nothing until the next launch.
-                        refreshHostedFiles()
                         val err = ModelDownload.error
                         // ⚠ "Models ready" is a claim about the REQUIRED set, and it used
                         // to be the only thing said here -- so a one-model download that
@@ -2164,7 +2172,8 @@ class MainActivity : ComponentActivity() {
                                 // name, so the two models that have nothing BUT this button
                                 // could not be downloaded at all.
                                 onDownloadModel = { m -> onDownloadTapped(m.files) },
-                                setOffer = setOffer,
+                                // Never the set already in use, whatever was read last.
+                                setOffer = setOffer?.takeIf { it.set != tier },
                                 onTakeOffer = { o -> onDownloadTapped(o.files, o.set) },
                                 // modelsVersion: read again after a retry was asked for.
                                 editorOff = remember(modelsVersion) {
@@ -2205,6 +2214,7 @@ class MainActivity : ComponentActivity() {
                                     ModelDownload.setSource(this@MainActivity, v)
                                     downloadSource = v
                                     appendLog("models download from: $v")
+                                    refreshHostedFiles()
                                 },
                                 lowMemoryActive = ModelPaths.lowMemoryOn(this@MainActivity),
                                 onLowMemory =
@@ -2604,6 +2614,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshHostedFiles() = lifecycleScope.launch(Dispatchers.IO) {
         val root = runCatching { ModelDownload.readManifest() }.getOrNull()
+            ?.also { lastManifest = it } ?: lastManifest
         val hosted = runCatching {
             // The set in use first: its rows are the ones this answers for.
             ModelDownload.manifestFor(
