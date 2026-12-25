@@ -100,6 +100,8 @@ def cmd_upload(a):
     print("uploading %.1f MB, then waiting (a minute of 30 fps video is ~1800 frames)..." % mb)
     t0 = time.time()
     st, ct, body = request(a.host, "/swap_video" + qs(a), data)
+    # 422: no face was swapped in the whole clip. There is no video in the answer, so no
+    # file is written; the sentence says whether no face was found or none changed.
     if st != 200:
         die(st, ct, body)
     open(a.out, "wb").write(body)
@@ -231,7 +233,7 @@ def main():
     p.add_argument("--keep", action="store_true", help="leave the frame directories")
     p.set_defaults(fn=cmd_video)
 
-    p = sub.add_parser("upload", help="hand the whole clip to the phone (<= 512 MB)")
+    p = sub.add_parser("upload", help="hand the whole clip to the phone (<= 512 MB); fails with 422 if no face was swapped in it")
     p.add_argument("video")
     p.add_argument("out", nargs="?", default="swapped.mp4")
     p.set_defaults(fn=cmd_upload)

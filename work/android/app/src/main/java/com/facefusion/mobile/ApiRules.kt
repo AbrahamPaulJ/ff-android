@@ -4,6 +4,17 @@ package com.facefusion.mobile
 object ApiRules {
 
     /**
+     * The `error` of a 422, or null when a face was swapped: [effect] is what a frame, or a
+     * whole clip at its best, came to ([SwapEffect]). Sending the target back with a 200 on
+     * it would call it a result.
+     */
+    fun nothingSwapped(effect: Int): String? = when (effect) {
+        SwapEffect.NO_FACE -> "no face detected"
+        SwapEffect.UNCHANGED -> "the swap ran but the face did not change"
+        else -> null
+    }
+
+    /**
      * Whether a file in the cache is one of the server's: an upload (`api_in_...`), a
      * finished clip on its way out (`api_out_...`), or the one shared file of each that
      * older builds wrote.

@@ -66,7 +66,7 @@ its own requests pass.
 | `GET /health` | none | JSON: tier, missing models, whether a source is set, who holds the NPU |
 | `POST /source` | image bytes | Sets the face to swap **from**. Gated, then embedded. Kept until replaced. |
 | `POST /swap` | image bytes | `image/png` of that image with the face swapped in |
-| `POST /swap_video` | mp4 bytes | `video/mp4`, the whole clip. Blocks; capped at 512 MB. |
+| `POST /swap_video` | mp4 bytes | `video/mp4`, the whole clip. Blocks; capped at 512 MB. `422` when no face was swapped in any frame. |
 
 Bodies are raw bytes, not multipart: the client is `curl --data-binary @file`.
 
@@ -101,7 +101,7 @@ curl --data-binary "@photo.jpg" "http://127.0.0.1:8760/swap?boost=2&enhancer=1" 
 |---|---|
 | `403` | the content gate refused. The body carries the sentence and the verdict. Also a request sent by a web page on another site (see *No auth*). |
 | `409` | no source set yet: `POST /source` first |
-| `422` | no face in that frame, or a swap that left the face as it was (`error` says which). The buffer is returned untouched by `processFrame`, so this is an explicit answer rather than an unswapped image with a 200 on it. |
+| `422` | nothing was swapped: no face in that frame, or a swap that left the face as it was (`error` says which, in the same words for both routes). For `/swap_video` it means the WHOLE clip: one swapped frame is enough for a `200`. An explicit answer rather than the target sent back with a 200 on it. |
 | `500` | something threw. The body names the exception TYPE as well as its message, because MediaCodec's carries an empty one and arrived as `{"error":""}` |
 | `503` | the screen is using the NPU, or the models are not on the device (`missing` lists them) |
 

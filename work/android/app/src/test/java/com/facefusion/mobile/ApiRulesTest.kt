@@ -7,6 +7,14 @@ import org.junit.Test
 
 class ApiRulesTest {
 
+    @Test fun aClipNobodyWasSwappedInIsNotAResult() {
+        assertEquals("no face detected", ApiRules.nothingSwapped(SwapEffect.NO_FACE))
+        assertEquals("the swap ran but the face did not change",
+                     ApiRules.nothingSwapped(SwapEffect.UNCHANGED))
+        // One swapped frame is enough, and so is a request that asked for no swap.
+        assertEquals(null, ApiRules.nothingSwapped(SwapEffect.DONE))
+    }
+
     @Test fun bothHalvesOfAnInterruptedRequestAreSwept() {
         for (n in listOf("api_in.mp4", "api_in_123.mp4", "api_out.mp4", "api_out_123.mp4"))
             assertTrue(n, ApiRules.isLeftover(n))

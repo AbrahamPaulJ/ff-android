@@ -459,15 +459,9 @@ class ApiServer(
             if (faces < 0)
                 return@withPipeline Answer(500, "application/json",
                                            json("error" to NativePipe.lastError()))
-            if (faces == 0) {
-                // processFrame leaves the buffer untouched when it finds nothing, so
-                // returning it would be an unswapped image with a 200 on it.
-                return@withPipeline Answer(422, "application/json", json("error" to "no face detected"))
-            }
-            if (NativePipe.swapEffect() == SwapEffect.UNCHANGED) {
-                // Same reason: a 200 would be the target handed back as a result.
-                return@withPipeline Answer(422, "application/json",
-                        json("error" to "the swap ran but the face did not change"))
+            ApiRules.nothingSwapped(if (faces == 0) SwapEffect.NO_FACE
+                                    else NativePipe.swapEffect())?.let {
+                return@withPipeline Answer(422, "application/json", json("error" to it))
             }
             val argb = NativePipe.bgrToArgb(bgr, w, h, w, h)
             val outBmp = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888)
@@ -507,16 +501,22 @@ class ApiServer(
             var frames = 0
             // A file of its own per answer: it is still being sent when the next job starts.
             val outFile = File.createTempFile(ANSWER_PREFIX, ".mp4", ctx.cacheDir)
-            val r = VideoSwapper(
+            val swapper = VideoSwapper(
                 outputFps = opts.outputFps,
                 onProgress = { done, _ -> frames = done },
                 onLog = { log(it) },
                 lipSync = opts.lipSync,
-            ).swap(inFile.absolutePath, outFile.absolutePath)
+            )
+            val r = swapper.swap(inFile.absolutePath, outFile.absolutePath)
             r.fold({
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 log("api video: %d frames in %.1f s".format(frames, secs))
-                Answer(200, "video/mp4", ByteArray(0), outFile)
+                val nothing = ApiRules.nothingSwapped(swapper.effect)
+                if (nothing == null) Answer(200, "video/mp4", ByteArray(0), outFile)
+                else {
+                    outFile.delete()
+                    Answer(422, "application/json", json("error" to nothing))
+                }
             }, {
                 outFile.delete()
                 // `message` alone is not enough and this cost a debugging round trip:
