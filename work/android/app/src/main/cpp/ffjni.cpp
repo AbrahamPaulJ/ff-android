@@ -929,6 +929,10 @@ Java_com_facefusion_mobile_NativePipe_setSource(JNIEnv* env, jclass, jbyteArray 
                                                 jint w, jint h) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return JNI_FALSE; }
   ffcv::Image img(w, h, 3);
+  if (!jBgr || (size_t)env->GetArrayLength(jBgr) != img.data.size()) {
+    g_err = "setSource: frame is not w*h*3 bytes";
+    return JNI_FALSE;
+  }
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   if (!g_pipe->setSource(img)) { g_err = g_pipe->error(); return JNI_FALSE; }
   return JNI_TRUE;
@@ -939,6 +943,10 @@ Java_com_facefusion_mobile_NativePipe_addSource(JNIEnv* env, jclass, jbyteArray 
                                                 jint w, jint h) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
+  if (!jBgr || (size_t)env->GetArrayLength(jBgr) != img.data.size()) {
+    g_err = "addSource: frame is not w*h*3 bytes";
+    return -1;
+  }
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   const int slot = g_pipe->addSource(img);
   if (slot < 0) g_err = g_pipe->error();   // or the caller reports whatever failed before it
@@ -973,6 +981,10 @@ Java_com_facefusion_mobile_NativePipe_setPortrait(JNIEnv* env, jclass, jbyteArra
                                                   jint w, jint h) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return JNI_FALSE; }
   ffcv::Image img(w, h, 3);
+  if (!jBgr || (size_t)env->GetArrayLength(jBgr) != img.data.size()) {
+    g_err = "setPortrait: frame is not w*h*3 bytes";
+    return JNI_FALSE;
+  }
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   if (!g_pipe->setPortrait(img)) { g_err = g_pipe->error(); return JNI_FALSE; }
   return JNI_TRUE;
@@ -991,8 +1003,16 @@ Java_com_facefusion_mobile_NativePipe_portraitFrame(JNIEnv* env, jclass, jbyteAr
                                                     jint w, jint h, jint frameIndex) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
+  if (!jFrame || (size_t)env->GetArrayLength(jFrame) != img.data.size()) {
+    g_err = "portraitFrame: frame is not w*h*3 bytes";
+    return -1;
+  }
   if (jDriver) {
     ffcv::Image d(dw, dh, 3);
+    if ((size_t)env->GetArrayLength(jDriver) != d.data.size()) {
+      g_err = "portraitFrame: driver frame is not w*h*3 bytes";
+      return -1;
+    }
     env->GetByteArrayRegion(jDriver, 0, (jsize)d.data.size(), (jbyte*)d.data.data());
     if (!g_pipe->animate(d, img)) { g_err = g_pipe->error(); return -1; }
     if (img.w != w || img.h != h) { g_err = "portrait size changed"; return -1; }
@@ -1021,6 +1041,10 @@ Java_com_facefusion_mobile_NativePipe_processFrame(JNIEnv* env, jclass, jbyteArr
                                                    jint w, jint h) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
+  if (!jBgr || (size_t)env->GetArrayLength(jBgr) != img.data.size()) {
+    g_err = "processFrame: frame is not w*h*3 bytes";
+    return -1;
+  }
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   auto faces = g_pipe->analyse(img);
   // A model that failed is not a frame with nobody in it. Without this the caller is told
@@ -1092,6 +1116,10 @@ Java_com_facefusion_mobile_NativePipe_processFrameAt(JNIEnv* env, jclass, jbyteA
                                                      jint w, jint h, jint frameIndex) {
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
+  if (!jBgr || (size_t)env->GetArrayLength(jBgr) != img.data.size()) {
+    g_err = "processFrameAt: frame is not w*h*3 bytes";
+    return -1;
+  }
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
   auto faces = g_pipe->analyse(img);
   if (!g_pipe->analysed()) { g_err = g_pipe->error(); return -1; }
