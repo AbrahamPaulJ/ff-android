@@ -506,4 +506,33 @@
     <string name="status_editor_stalled">Модели редактора лица перестали загружаться на этом телефоне (%1$s). Полностью закройте приложение и откройте его снова: всё остальное загрузится без них.</string>
     <string name="status_editor_unavailable">Редактор и аниматор лица на этом телефоне отключены: %1$s. Чтобы попробовать снова, удалите их модели в настройках и скачайте ещё раз.</string>
     <string name="set_download_failed">Последняя загрузка не удалась: %1$s. Проверьте свободное место и соединение или выберите другой источник ниже и попробуйте снова.</string>
+
+    <string name="opt_model_info">Об этих моделях</string>
+    <string name="swapper_info_title">Модели замены лица</string>
+    <string name="swapper_info_body">Сторонние сервисы называют 1a самой быстрой, 1b сбалансированной, а 1c самой реалистичной. Сама FaceFusion не публикует описания ни одной из них.\n\nНа этом телефоне все три работают одинаково быстро (разница по замерам меньше половины миллисекунды), так что о скорости здесь можно не думать. Размер и архитектура у них одинаковые, отличается только обучение.\n\nПопробуйте каждую на своём видео и оставьте ту, что подходит.</string>
+    <string name="faces_open">Сохранённые лица</string>
+    <string name="faces_save">Сохранить это лицо</string>
+    <string name="faces_saved_toast">Лицо сохранено. Оно останется, даже если очистить ряд.</string>
+    <string name="faces_unsave">Больше не хранить это лицо</string>
+    <string name="faces_unsaved_toast">Больше не хранится.</string>
+    <string name="faces_save_title">Сохранить это лицо?</string>
+    <string name="faces_save_body">Оно останется в сохранённых лицах, даже если убрать его из ряда, и будет там при следующем запуске приложения.</string>
+    <string name="faces_save_ok">Сохранить</string>
+    <string name="faces_unsave_title">Больше не хранить это лицо?</string>
+    <string name="faces_unsave_body">Оно исчезнет из сохранённых лиц. Копия в ряду останется, пока вы не уберёте и её.</string>
+    <string name="faces_unsave_ok">Не хранить</string>
+    <string name="faces_delete_title">Удалить это сохранённое лицо?</string>
+    <string name="faces_delete_body">Оно будет удалено с этого телефона. Если оно есть и в ряду источников, та копия останется.</string>
+    <string name="faces_remove_title">Убрать это лицо из ряда?</string>
+    <string name="faces_remove_body">Его копия будет удалена с этого телефона. Если вы сохранили его в сохранённых лицах, та копия останется.</string>
+    <string name="faces_title">Сохранённые лица</string>
+    <string name="faces_use">Использовать</string>
+    <string name="faces_empty">Пока ничего не сохранено. Загрузите лицо-источник и нажмите на закладку, чтобы сохранить его здесь. Сохранённые лица остаются, даже если очистить ряд.</string>
+    <string name="model_swapper_retired">Замена лица (больше не используется)</string>
+    <string name="set_about_version">Версия %1$s (сборка %2$d)</string>
+    <string name="live_fullscreen">На весь экран</string>
+    <string name="live_fullscreen_exit">Выйти из полноэкранного режима</string>
+    <string name="common_expand">Развернуть</string>
+    <string name="common_collapse">Свернуть</string>
+    <string name="live_detected_faces">Найденные лица</string>
 </resources>

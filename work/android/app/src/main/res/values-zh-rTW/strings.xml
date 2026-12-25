@@ -525,4 +525,33 @@
     <string name="status_editor_stalled">人臉編輯器的模型在這支手機上停止載入（%1$s）。請完全關閉應用程式後重新開啟：其他功能將不載入這些模型，照常使用。</string>
     <string name="status_editor_unavailable">人臉編輯器和動畫在這支手機上已關閉：%1$s。如需重試，請在設定中刪除它們的模型並重新下載。</string>
     <string name="set_download_failed">上次下載失敗：%1$s。請檢查可用儲存空間和網路連線，或在下方選擇另一個來源後重試。</string>
+
+    <string name="opt_model_info">關於這些模型</string>
+    <string name="swapper_info_title">換臉模型</string>
+    <string name="swapper_info_body">第三方服務稱 1a 最快，1b 較均衡，1c 最真實。FaceFusion 自己沒有發布過任何一個的說明。\n\n在這支手機上三者耗時相同（實測相差不到半毫秒），所以速度上的說法在這裡不適用。它們大小相同，架構也相同，只是訓練方式不同。\n\n請用你自己的素材逐一試試，留下效果好的那個。</string>
+    <string name="faces_open">已儲存的人臉</string>
+    <string name="faces_save">保留這張人臉</string>
+    <string name="faces_saved_toast">人臉已保留。即使清空這一列，它也還在。</string>
+    <string name="faces_unsave">不再保留這張人臉</string>
+    <string name="faces_unsaved_toast">已不再保留。</string>
+    <string name="faces_save_title">保留這張人臉？</string>
+    <string name="faces_save_body">即使把它從這一列移除，它仍會留在「已儲存的人臉」裡，下次開啟應用程式時也還在。</string>
+    <string name="faces_save_ok">保留</string>
+    <string name="faces_unsave_title">不再保留這張人臉？</string>
+    <string name="faces_unsave_body">它會從「已儲存的人臉」中移除。這一列裡的副本會留著，直到你也把它移除。</string>
+    <string name="faces_unsave_ok">不再保留</string>
+    <string name="faces_delete_title">刪除這張已儲存的人臉？</string>
+    <string name="faces_delete_body">它會從這支手機上刪除。如果來源人臉那一列裡也有它，那份副本會留著。</string>
+    <string name="faces_remove_title">從這一列移除這張人臉？</string>
+    <string name="faces_remove_body">它的副本會從這支手機上刪除。如果你已把它保留在「已儲存的人臉」裡，那份副本會留著。</string>
+    <string name="faces_title">已儲存的人臉</string>
+    <string name="faces_use">使用</string>
+    <string name="faces_empty">還沒有保留任何人臉。載入一張來源人臉，再點按書籤圖示，就能把它保留在這裡。即使清空那一列，保留的人臉也還在。</string>
+    <string name="model_swapper_retired">人臉替換（已停用）</string>
+    <string name="set_about_version">版本 %1$s（組建 %2$d）</string>
+    <string name="live_fullscreen">全螢幕顯示</string>
+    <string name="live_fullscreen_exit">離開全螢幕</string>
+    <string name="common_expand">展開</string>
+    <string name="common_collapse">收合</string>
+    <string name="live_detected_faces">偵測到的人臉</string>
 </resources>
