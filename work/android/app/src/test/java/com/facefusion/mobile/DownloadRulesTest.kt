@@ -12,17 +12,25 @@ class DownloadRulesTest {
     @Test fun aBetterSetPublishedLaterIsOffered() {
         val chain = listOf("v81s97", "v81", "v73", "v68")
         val hosted = setOf("v68", "v73", "v81")
-        assertEquals("v81", DownloadRules.betterSet("v73", chain) { it in hosted })
-        assertEquals("v81s97", DownloadRules.betterSet("v73", chain) { it in hosted + "v81s97" })
+        assertEquals("v81", DownloadRules.betterSet("v73", chain, emptySet()) { it in hosted })
+        assertEquals("v81s97", DownloadRules.betterSet("v73", chain, emptySet()) { it in hosted + "v81s97" })
+    }
+
+    @Test fun aSetThisPhoneRefusedIsNotOfferedAgain() {
+        val hosted = setOf("v68", "v73", "v81")
+        val chain = listOf("v81s97", "v81", "v73")
+        assertEquals(null, DownloadRules.betterSet("v73", chain, setOf("v81")) { it in hosted })
+        // One published since is still new to it.
+        assertEquals("v81s97", DownloadRules.betterSet("v73", chain, setOf("v81")) { it in hosted + "v81s97" })
     }
 
     @Test fun nothingIsOfferedToAPhoneOnItsBestSet() {
         val hosted = setOf("v68", "v73", "v79")
-        assertEquals(null, DownloadRules.betterSet("v79", listOf("v79", "v73", "v68")) { it in hosted })
+        assertEquals(null, DownloadRules.betterSet("v79", listOf("v79", "v73", "v68"), emptySet()) { it in hosted })
         // A better one that is not published, and a worse one that is.
-        assertEquals(null, DownloadRules.betterSet("v73", listOf("v81", "v73", "v68")) { it in hosted })
+        assertEquals(null, DownloadRules.betterSet("v73", listOf("v81", "v73", "v68"), emptySet()) { it in hosted })
         // The other runtime has one set, and it is not in the chip's chain.
-        assertEquals(null, DownloadRules.betterSet("ncnn", listOf("v79", "v73")) { it in hosted })
+        assertEquals(null, DownloadRules.betterSet("ncnn", listOf("v79", "v73"), emptySet()) { it in hosted })
     }
 
     @Test fun aSetIsInUseOnlyWhenItIsWhole() {

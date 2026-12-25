@@ -81,11 +81,14 @@ object DownloadRules {
     /**
      * The set to offer a phone that runs [inUse], or null when it has the best one there is.
      *
-     * [chain] is what the chip can load, the best first, without the sets it has refused, so
-     * whatever [isPublished] before [inUse] was published after this phone was set up.
+     * [chain] is what the chip can load, the best first. Something [isPublished] before
+     * [inUse] is either newer than this phone's set or one the phone has [refused]: an app
+     * update puts a refused set back in the chain, so those are named separately.
      */
-    fun betterSet(inUse: String, chain: List<String>, isPublished: (String) -> Boolean): String? =
-        if (inUse !in chain) null else chain.takeWhile { it != inUse }.firstOrNull(isPublished)
+    fun betterSet(inUse: String, chain: List<String>, refused: Set<String>,
+                  isPublished: (String) -> Boolean): String? =
+        if (inUse !in chain) null
+        else chain.takeWhile { it != inUse }.firstOrNull { it !in refused && isPublished(it) }
 
     /**
      * [names] in the order to fetch them: the [detector]'s files last.

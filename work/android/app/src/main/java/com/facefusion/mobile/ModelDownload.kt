@@ -194,10 +194,11 @@ object ModelDownload {
      * The required files, and those optional ones the phone already has in the set it is
      * on: moving must not take the enhancer or the chosen swapper away.
      */
-    fun offer(dir: File, inUse: String, chain: List<String>, root: JSONObject): Offer? {
+    fun offer(dir: File, inUse: String, chain: List<String>, refused: Set<String>,
+              root: JSONObject): Offer? {
         if (!ModelPaths.present(dir, inUse, "yoloface")) return null
         val tiers = root.optJSONObject("tiers") ?: return null
-        val set = DownloadRules.betterSet(inUse, chain) { tiers.has(it) } ?: return null
+        val set = DownloadRules.betterSet(inUse, chain, refused) { tiers.has(it) } ?: return null
         val skip = OPTIONAL_MODELS
             .filter { it == "wav2lip" || !ModelPaths.present(dir, inUse, it) }
             .flatMap { ModelPaths.filesFor(set, it) }

@@ -2622,7 +2622,8 @@ class MainActivity : ComponentActivity() {
                 .second.associate { it.name to it.bytes }
         }.getOrDefault(emptyMap())
         val offer = runCatching {
-            ModelDownload.offer(modelDir(), tier, tierChain, root!!)
+            ModelDownload.offer(modelDir(), tier, tierChain,
+                                ModelPaths.everRejected(this@MainActivity), root!!)
         }.getOrNull()
         withContext(Dispatchers.Main) { hostedFiles = hosted; setOffer = offer }
     }

@@ -162,6 +162,16 @@ object ModelPaths {
     }
 
     /**
+     * The same sets, whichever build refused them: only for what Settings OFFERS.
+     *
+     * A set already on the phone is worth another try after an update. Calling one this
+     * phone has refused "a newer set" and fetching it again is not.
+     */
+    fun everRejected(ctx: Context): Set<String> =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_REJECTED, emptySet())?.toSet() ?: emptySet()
+
+    /**
      * Why [tier] was rejected here, as native reported it, or null.
      *
      * Same build key as [rejectedTiers]. Without it a phone that fell back shows its unused
