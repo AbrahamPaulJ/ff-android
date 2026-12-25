@@ -46,7 +46,7 @@ object NativePipe {
         val refused = if (portrait) guard?.refusal() else null
         val opens = portrait && refused == null
         setPortraitSkip(if (opens) "" else refused ?: "not switched on")
-        if (opens) guard?.opening()
+        if (opens) guard?.opening(android.os.Process.myPid(), System.currentTimeMillis())
         val watch = LoadWatch({ initStage() }) { stage ->
             if (opens && PortraitGuard.owns(stage)) guard?.stalled(stage)
             onStall?.invoke(stage)

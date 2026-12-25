@@ -62,8 +62,8 @@ class LoadWatch(
  * it happens in, only remembered for the next one: hence a reason and a count, written
  * while it is stuck and cleared by a load that comes back.
  *
- * Only a load that was SEEN to hang counts. An app that was closed during one says nothing
- * about the graphs: people close apps that are slow.
+ * What counts is a load that was SEEN to hang, and one the app CRASHED in ([settle]). An app
+ * that was closed during one says nothing about the graphs: people close apps that are slow.
  *
  * Keyed to the build, like [ModelPaths.rejectedTiers]: the next release may be the one that
  * fixes it. [forget] is the user's own way back: a button in Settings, or deleting or
@@ -81,7 +81,8 @@ class PortraitGuard(private val store: Store, private val build: Long) {
         if (store.get(BUILD) == build.toString()) store.get(key) else null
 
     private fun write(stalls: Int, why: String) =
-        store.put(mapOf(BUILD to build.toString(), STALLS to stalls.toString(), WHY to why))
+        store.put(mapOf(BUILD to build.toString(), STALLS to stalls.toString(), WHY to why,
+                        OPEN to ""))
 
     private val stalls: Int get() = current(STALLS)?.toIntOrNull() ?: 0
 
@@ -92,7 +93,23 @@ class PortraitGuard(private val store: Store, private val build: Long) {
     @Synchronized fun refusal(): String? =
         if (stalls >= MAX_STALLS) current(WHY)?.takeIf { it.isNotEmpty() } else null
 
-    @Synchronized fun opening() { counted = false }
+    /** Process [pid] starts a load at [now]. On disk, because it may not see the end of it. */
+    @Synchronized fun opening(pid: Int, now: Long) {
+        counted = false
+        store.put(mapOf(BUILD to build.toString(), STALLS to stalls.toString(),
+                        WHY to (current(WHY) ?: ""), OPEN to "$pid:$now"))
+    }
+
+    /**
+     * Once per process, before its first load: a load the last process never came back from
+     * counts when that process [crashed] (its pid, and the time the load began).
+     */
+    @Synchronized fun settle(crashed: (Int, Long) -> Boolean) {
+        val (pid, since) = current(OPEN)?.split(":")?.takeIf { it.size == 2 } ?: return
+        if (crashed(pid.toInt(), since.toLong()))
+            write(stalls + 1, "the app crashed while their models were loading")
+        else write(stalls, current(WHY) ?: "")
+    }
 
     /** The load came back, whatever it answered. Slow is not stuck, so a reason goes too. */
     @Synchronized fun finished() = write(0, "")
@@ -108,6 +125,8 @@ class PortraitGuard(private val store: Store, private val build: Long) {
         private const val BUILD = "portrait_build"
         private const val STALLS = "portrait_stalls"
         private const val WHY = "portrait_why"
+        /** "pid:time" while a load is going on and has not been counted, else empty. */
+        private const val OPEN = "portrait_open"
         /** Two loads: one can be a phone that was busy or hot. */
         const val MAX_STALLS = 2
 

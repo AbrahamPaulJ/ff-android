@@ -230,8 +230,26 @@ object ModelPaths {
         // context load on every launch to re-learn something already written down.
         NativePipe.setSkipTiers(rejectedTiers(ctx).joinToString(","))
         if (NativePipe.portraitGuard == null)
-            NativePipe.portraitGuard = PortraitGuard(GuardStore(ctx.applicationContext), buildCode(ctx))
+            NativePipe.portraitGuard =
+                PortraitGuard(GuardStore(ctx.applicationContext), buildCode(ctx)).apply {
+                    settle { pid, since -> crashed(ctx, pid, since) }
+                }
     }
+
+    /**
+     * Whether process [pid] of this app, alive at [since], crashed or ran out of memory.
+     *
+     * Not a signal: some phones report an app swiped away from Recents that way.
+     */
+    private fun crashed(ctx: Context, pid: Int, since: Long): Boolean = runCatching {
+        ctx.getSystemService(android.app.ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(ctx.packageName, pid, 0)
+            .any { it.timestamp >= since && it.reason in CRASHES }
+    }.getOrDefault(false)
+
+    private val CRASHES = setOf(android.app.ApplicationExitInfo.REASON_CRASH,
+                                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE,
+                                android.app.ApplicationExitInfo.REASON_LOW_MEMORY)
 
     /** commit(), not apply(): what it records is a load the process may not survive. */
     private class GuardStore(private val ctx: Context) : PortraitGuard.Store {
