@@ -41,6 +41,19 @@ class PortraitVideo(
      */
     fun run(photo: ByteArray, w: Int, h: Int, driverPath: String?, outputPath: String):
             Result<String> = runCatching {
+        val open = OpenThings()
+        try {
+            runInto(photo, w, h, driverPath, outputPath, open)
+        } catch (t: Throwable) {
+            // As VideoSwapper.swap does: the codecs go back and the broken file goes.
+            open.closeAll()
+            File(outputPath).delete()
+            throw t
+        }
+    }
+
+    private fun runInto(photo: ByteArray, w: Int, h: Int, driverPath: String?, outputPath: String,
+                        open: OpenThings): String {
         val voice = if (lipSync) voicePath else null
         require(driverPath != null || voice != null) { "nothing to make a video from" }
 
@@ -72,14 +85,15 @@ class PortraitVideo(
         var dw = 0; var dh = 0; var rotation = 0; var rate = fps; var inRate = fps; var expected: Int
         var driverAudio = false
         if (driverPath != null) {
-            val ex = MediaExtractor().apply { setDataSource(driverPath) }
+            val ex = open.add(MediaExtractor()) { it.release() }
+            ex.setDataSource(driverPath)
             var vt = -1
             for (i in 0 until ex.trackCount) {
                 val m = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
                 if (m.startsWith("video/") && vt < 0) vt = i
                 if (m.startsWith("audio/")) driverAudio = true
             }
-            if (vt < 0) { ex.release(); error("the driver has no video track") }
+            if (vt < 0) error("the driver has no video track")
             val vf = ex.getTrackFormat(vt)
             dw = vf.getInteger(MediaFormat.KEY_WIDTH); dh = vf.getInteger(MediaFormat.KEY_HEIGHT)
             rotation = (if (vf.containsKey(MediaFormat.KEY_ROTATION)) vf.getInteger(MediaFormat.KEY_ROTATION)
@@ -97,7 +111,8 @@ class PortraitVideo(
             val durUs = if (vf.containsKey(MediaFormat.KEY_DURATION)) vf.getLong(MediaFormat.KEY_DURATION) else 0L
             expected = ((durUs / 1_000_000.0) * rate).toInt().coerceAtLeast(1)
             ex.selectTrack(vt)
-            val dec = MediaCodec.createDecoderByType(vf.getString(MediaFormat.KEY_MIME)!!)
+            val dec = open.add(
+                MediaCodec.createDecoderByType(vf.getString(MediaFormat.KEY_MIME)!!)) { it.release() }
             vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             dec.configure(vf, null, null, 0)
             dec.start()
@@ -135,7 +150,8 @@ class PortraitVideo(
         }.getOrNull()
         if (audio == null && (syncing || driverAudio)) onLog("audio: could not be prepared, writing video only")
 
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val encoder = open.add(
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)) { it.release() }
         val bitrate = (outW.toLong() * outH * rate / 4L).coerceIn(64_000L, Int.MAX_VALUE.toLong()).toInt()
             .coerceIn(vcaps.bitrateRange.lower, vcaps.bitrateRange.upper)
         runCatching {
@@ -147,10 +163,9 @@ class PortraitVideo(
             }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoder.start()
         }.onFailure { e ->
-            encoder.release(); decoder?.release(); extractor?.release()
             error(codecWhy(e, "encoder refused ${outW}x$outH @ ${rate}fps"))
         }
-        val muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val muxer = open.add(MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)) { it.release() }
         var videoTrack = -1; var audioTrack = -1; var muxing = false
         fun drain(endOfStream: Boolean) {
             val info = MediaCodec.BufferInfo()
@@ -264,10 +279,8 @@ class PortraitVideo(
             }
         }
         drain(true)
-        if (!muxing) {
-            encoder.stop(); encoder.release(); muxer.release(); File(outputPath).delete()
+        if (!muxing)
             error(if (cancelled) "cancelled before any frame was written" else "no frames encoded")
-        }
         // The soundtrack, cut to the video's length.
         val lengthUs = written * frameUs
         if (audio != null && audioTrack >= 0) runCatching {
@@ -289,6 +302,6 @@ class PortraitVideo(
             onLog("%.1f fps  (%.1f ms/frame, %d frames in %.1fs)".format(written * 1000.0 / ms,
                   ms.toDouble() / written, written, ms / 1000.0))
         NativePipe.stageMillis().takeIf { it.isNotEmpty() }?.let(onLog)
-        outputPath
+        return outputPath
     }
 }

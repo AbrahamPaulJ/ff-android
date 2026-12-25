@@ -113,6 +113,20 @@ class VideoSwapper(
     private var framesWithFaces = 0
 
     fun swap(inputPath: String, outputPath: String): Result<String> = runCatching {
+        val open = OpenThings()
+        try {
+            swapInto(inputPath, outputPath, open)
+        } catch (t: Throwable) {
+            // The codecs go back, the tracker is off for whoever is next, and the file goes:
+            // without the muxer's ending it is not one anything can open.
+            open.closeAll()
+            NativePipe.setTrackPeriod(0)
+            File(outputPath).delete()
+            throw t
+        }
+    }
+
+    private fun swapInto(inputPath: String, outputPath: String, open: OpenThings): String {
         // Shadows the constructor property for the rest of this function: `voicePath` means
         // NOTHING when `lipSync` is off, but a caller that toggled Lip Sync off without also
         // clearing its own remembered voice file would otherwise still redirect the OUTPUT's
@@ -121,7 +135,8 @@ class VideoSwapper(
         // purpose (re-enabling Lip Sync should not force re-picking one). The invariant
         // belongs HERE, not in every caller: a voice with nothing to drive is not a voice.
         val voicePath = if (lipSync) voicePath else null
-        val extractor = MediaExtractor().apply { setDataSource(inputPath) }
+        val extractor = open.add(MediaExtractor()) { it.release() }
+        extractor.setDataSource(inputPath)
         var videoTrack = -1
         var audioTrack = -1
         var format: MediaFormat? = null
@@ -140,7 +155,8 @@ class VideoSwapper(
         // (an audio file has no video track at all, so it cannot share `extractor`).
         var audioExtractor = extractor
         if (voicePath != null) {
-            val ve = MediaExtractor().apply { setDataSource(voicePath) }
+            val ve = open.add(MediaExtractor()) { it.release() }
+            ve.setDataSource(voicePath)
             var vTrack = -1
             for (i in 0 until ve.trackCount) {
                 if (ve.getTrackFormat(i).getString(MediaFormat.KEY_MIME)
@@ -316,13 +332,15 @@ class VideoSwapper(
         extractor.selectTrack(videoTrack)
         if (trimStartUs > 0) extractor.seekTo(trimStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
-        val decoder = MediaCodec.createDecoderByType(vf.getString(MediaFormat.KEY_MIME)!!)
+        val decoder = open.add(
+            MediaCodec.createDecoderByType(vf.getString(MediaFormat.KEY_MIME)!!)) { it.release() }
         vf.setInteger(MediaFormat.KEY_COLOR_FORMAT,
             MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         decoder.configure(vf, null, null, 0)
         decoder.start()
 
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val encoder = open.add(
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)) { it.release() }
 
         // The encoder is sized to the UPRIGHT frame, so the output needs no orientation
         // hint of its own -- the rotation is baked into the pixels.
@@ -351,8 +369,6 @@ class VideoSwapper(
             encoder.start()
         }.onFailure { e ->
             val name = runCatching { encoder.codecInfo.name }.getOrDefault("encoder")
-            encoder.release()
-            decoder.stop(); decoder.release()
             error(codecWhy(e, "$name refused ${encW}x$encH @ ${fps}fps, " +
                               "${bitrate / 1000} kbps"))
         }
@@ -362,7 +378,7 @@ class VideoSwapper(
         // between two settings of trackPeriod needs it to be.
         val runStartMs = System.currentTimeMillis()
 
-        val muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val muxer = open.add(MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)) { it.release() }
         var muxAudio = -1
         var muxing = false
         // A separate voice file has its OWN timeline, unrelated to the target's trim -- take
@@ -546,15 +562,8 @@ class VideoSwapper(
         // Cancelled before a single frame reached the encoder: the muxer never had a track
         // added, and an MP4 with no tracks is not a file anything can open. That is the one
         // case where there is genuinely nothing to keep.
-        if (!muxing) {
-            decoder.stop(); decoder.release()
-            encoder.stop(); encoder.release()
-            extractor.release()
-            if (audioExtractor !== extractor) audioExtractor.release()
-            muxer.release()
-            File(outputPath).delete()
+        if (!muxing)
             error(if (cancelled) "cancelled before any frame was written" else "no frames encoded")
-        }
 
         // A cancelled run keeps its frames, and its soundtrack has to end where they do.
         // Written whole, a clip stopped after ten seconds of a three minute target was a
@@ -639,7 +648,7 @@ class VideoSwapper(
                 .format(swapped * 1000.0 / elapsedMs, elapsedMs.toDouble() / swapped,
                         swapped, elapsedMs / 1000.0))
         NativePipe.stageMillis().takeIf { it.isNotEmpty() }?.let(onLog)
-        outputPath
+        return outputPath
     }
 
     /** One encoded AAC frame, held until the muxer has a track to take it. */
