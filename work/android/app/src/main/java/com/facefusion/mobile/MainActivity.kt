@@ -619,6 +619,32 @@ class MainActivity : ComponentActivity() {
     private var lastPipeSeq = -2
 
     /**
+     * [block] on the pipeline the preview left loaded, or null when that is not to be had:
+     * somebody is using it, or somebody has and what is loaded is theirs.
+     *
+     * For the looks and taps between two refreshes. They read a frame through the same
+     * models a run, Live or the API may free or replace at any moment, so they take their
+     * turn like everybody else. The turn is written to [lastPipeSeq], or the next refresh
+     * would take it for a stranger's and load every model again.
+     */
+    private suspend fun <T> onPreviewPipeline(block: () -> T): T? {
+        if (!PipeGuard.awaitUntouched("preview", lastPipeSeq, 4000)) return null
+        try {
+            lastPipeSeq = PipeGuard.sequence
+            return withContext(Dispatchers.Default) { block() }
+        } finally {
+            PipeGuard.release()
+        }
+    }
+
+    /** A tap [onPreviewPipeline] had no pipeline for: say why, or get one ready. */
+    private fun previewPipelineMissed() {
+        if (PipeGuard.holder != null) { status = pipeBusyMessage(); return }
+        status = getString(R.string.status_reference_warming)
+        refreshSwapped(force = true)
+    }
+
+    /**
      * The ONE place a URI becomes the source face.
      *
      * Extracted so the gallery picker and the camera capture cannot drift apart. They must
@@ -990,11 +1016,12 @@ class MainActivity : ComponentActivity() {
         val cx = (box[0] + box[2]) / 2f
         val cy = (box[1] + box[3]) / 2f
         lifecycleScope.launch {
-            val identity = withContext(Dispatchers.Default) {
+            val identity = onPreviewPipeline {
                 NativePipe.assignFaceAt(
                     NativePipe.argbToBgr(px, soft.width, soft.height), soft.width, soft.height,
                     cx, cy, if (keepOriginal) 0 else source, keepOriginal)
             }
+            if (identity == null) { previewPipelineMissed(); return@launch }
             if (identity.size != 512) {
                 status = getString(R.string.swap_assign_failed, person + 1)
                 return@launch
@@ -1785,9 +1812,8 @@ class MainActivity : ComponentActivity() {
                 // the guard would have left the pane empty.
                 // WHAT THE DETECTOR SEES.
                 //
-                // `previewWarm` is the precondition that matters: detectFaces goes straight
-                // at the shared g_pipe, so it must not be asked while a run owns it --
-                // `busy` covers that, and PipeGuard covers the API.
+                // `previewWarm` is the precondition that matters: there is nothing to ask
+                // before it. Whose turn it is at the pipeline is onPreviewPipeline's.
                 //
                 // ⚠ It also runs ONCE PER TARGET while the overlay is OFF, to answer "is
                 // there more than one face here". That question cannot be answered by the
@@ -1810,7 +1836,7 @@ class MainActivity : ComponentActivity() {
                         if (!showFaceBoxes && !decide) faceBoxes = null
                         return@LaunchedEffect
                     }
-                    val found = withContext(Dispatchers.Default) {
+                    val found = onPreviewPipeline {
                         runCatching {
                             val soft = frame.asArgb8888()
                                 ?: return@runCatching null
@@ -1821,7 +1847,9 @@ class MainActivity : ComponentActivity() {
                                 soft.width, soft.height)
                         }.getOrNull()
                     }
-                    if (decide) {
+                    // Null is a look that did not happen, which decides nothing: the next
+                    // frame of this target asks again.
+                    if (decide && found != null) {
                         // Once per target, whatever the answer: a user who turns the
                         // overlay back off must not have it turned on again by the next
                         // preview frame of the same clip.
@@ -3968,11 +3996,9 @@ class MainActivity : ComponentActivity() {
                 }
                 // FIVE floats: the box plus the new index in the lips list.
                 val prevCount = lipBoxes.size
-                // The tap runs the full analyse on the WARM pipeline without taking
-                // PipeGuard (taking it would read as another holder and force a reload),
-                // so at least do not start it on top of a render already in flight.
-                while (previewBusy) delay(50)
-                val got = withContext(Dispatchers.Default) {
+                // The tap runs the full analyse on the WARM pipeline, after any render
+                // already in flight.
+                val got = onPreviewPipeline {
                     runCatching {
                         val soft = frame.asArgb8888()
                             ?: return@runCatching FloatArray(0)
@@ -3983,6 +4009,7 @@ class MainActivity : ComponentActivity() {
                             soft.width, soft.height, x, y)
                     }.getOrDefault(FloatArray(0))
                 }
+                if (got == null) { previewPipelineMissed(); return@withLock }
                 if (got.size < 5) {
                     status = getString(R.string.status_lips_missed)
                     return@withLock

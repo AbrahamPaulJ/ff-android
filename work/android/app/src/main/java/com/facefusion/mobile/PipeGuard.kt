@@ -85,6 +85,21 @@ object PipeGuard {
         return true
     }
 
+    /**
+     * [await], for a caller that wants the pipeline exactly as IT left it after its
+     * acquisition number [previous], and has no use for it otherwise.
+     *
+     * False, with nothing held, when it stayed busy or somebody else was in between: what
+     * is loaded is then theirs. On true the caller owns it, must [release] it, and has to
+     * remember the new [sequence].
+     */
+    suspend fun awaitUntouched(who: String, previous: Int, timeoutMs: Long): Boolean {
+        if (!await(who, timeoutMs)) return false
+        if (uninterrupted(previous)) return true
+        release()
+        return false
+    }
+
     private const val POLL_MS = 50L
 
     fun release() {
