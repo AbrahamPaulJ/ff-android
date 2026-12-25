@@ -591,6 +591,9 @@ class MainActivity : ComponentActivity() {
     private var refreshPending = false
     private var refreshPendingForce = false
 
+    /** The preview's last load failed, and nothing that could change that has changed. */
+    private var previewLoadFailed = false
+
     /** Set by the Cancel button, read by the swap worker. Volatile: different threads. */
     @Volatile private var cancelRequested = false
 
@@ -1767,8 +1770,10 @@ class MainActivity : ComponentActivity() {
                     // listed per set: ask again, or its rows offer nothing until the next
                     // launch. For any download that ended in this process, not only one this
                     // screen started: the screen may have been rebuilt while it ran.
-                    if (announceDownload || ModelDownload.finished || ModelDownload.error != null)
+                    if (announceDownload || ModelDownload.finished || ModelDownload.error != null) {
                         refreshHostedFiles()
+                        previewLoadFailed = false   // other files, another try
+                    }
                     if (announceDownload) {
                         announceDownload = false
                         val err = ModelDownload.error
@@ -3082,6 +3087,7 @@ class MainActivity : ComponentActivity() {
         // per-frame option, whose new value refreshSwapped pushes to the warm pipeline --
         // going cold there would re-decode the source and re-run the gate to change a float.
         if (hard || reloads) previewWarm = false
+        previewLoadFailed = false
         swappedFrame = null
         previewNote = null
         preview = null
@@ -3098,8 +3104,10 @@ class MainActivity : ComponentActivity() {
      * The trim handle moved.
      *
      * Debounced rather than acted on per pixel: a drag emits dozens of values a second and
-     * each one is a video seek. The swapped pane waits longer again, and only refreshes if
-     * the pipeline is ALREADY warm -- the first load costs seconds and must be asked for.
+     * each one is a video seek. The swapped pane waits longer again. It loads the models when
+     * they are not loaded: every run, queue and Live session frees them, and loading them
+     * again behind the user's back after each one would cost memory for a preview nobody may
+     * look at. When it does not is [PreviewRules.followsTrim].
      */
     private fun onTrimChanged(start: Float, end: Float, edge: TrimEdge) {
         trimStartMs = start
@@ -3117,9 +3125,9 @@ class MainActivity : ComponentActivity() {
             android.util.Log.d("ffpreview", "  frame=" +
                 (if (got == null) "NULL" else got.width.toString() + "x" + got.height))
             originalFrame = got
-            if (previewWarm && !busy) {
+            if (PreviewRules.followsTrim(busy, previewWarm, previewLoadFailed)) {
                 delay(250)
-                refreshSwapped(force = false)
+                refreshSwapped(force = true)
             }
         }
     }
@@ -3177,7 +3185,8 @@ class MainActivity : ComponentActivity() {
                 previewNote = pipeBusyMessage()
                 return@launch
             }
-            // A run started while this waited. It redraws the pane when it ends.
+            // A run started while this waited. The next move of the trim handle, or any
+            // change of an option, redraws the pane.
             if (busy) {
                 PipeGuard.release()
                 previewBusy = false
@@ -3227,6 +3236,7 @@ class MainActivity : ComponentActivity() {
                 if (!previewWarm) {
                     val prepared = withContext(Dispatchers.IO) { prepareSources() }
                     if (prepared == null) {
+                        previewLoadFailed = true
                         previewNote = getString(R.string.status_cannot_read_source)
                         return@launch
                     }
@@ -3236,6 +3246,7 @@ class MainActivity : ComponentActivity() {
                     val missing = listOf("yoloface", "fan2d", "arcface", opts.swapper)
                         .filterNot { ModelPaths.present(models, t, it) }
                     if (missing.isNotEmpty()) {
+                        previewLoadFailed = true
                         previewNote = "Missing ${missing.joinToString()}"
                         return@launch
                     }
@@ -3263,10 +3274,12 @@ class MainActivity : ComponentActivity() {
                         // filling the screen and "-- run log --  (empty)" underneath it,
                         // and the user had to photograph the pane to say what happened.
                         appendLog(err)
+                        previewLoadFailed = true
                         previewNote = err
                         return@launch
                     }
                     previewWarm = true
+                    previewLoadFailed = false
                     // The chip is on and nothing will be edited: say why, once per load.
                     if (opts.faceEdit && !NativePipe.hasFaceEditor()) {
                         appendLog("face editor: " + NativePipe.faceEditorError())
@@ -4747,7 +4760,6 @@ class MainActivity : ComponentActivity() {
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
         var effect = SwapEffect.DONE
 
-        var rewarm = false
         lifecycleScope.launch {
             // The run owns the pipeline for its whole length, minutes on a long clip. The
             // API server gets 503 for the duration, which is the honest answer.
@@ -4908,18 +4920,7 @@ class MainActivity : ComponentActivity() {
                     effect == SwapEffect.UNCHANGED -> failStatus(nothing)
                     else -> status = nothing
                 }
-                // ⚠ RE-WARM THE PREVIEW. `runSwap` opens with invalidatePreview(), which
-                // clears previewWarm -- and `onTrimChanged` only redraws the swapped pane
-                // `if (previewWarm)`, on the reasoning that the first model load costs
-                // seconds and has to be asked for. True before the first run; false after
-                // one, where the models are demonstrably loaded and the user has already
-                // paid. The effect was a swapped pane frozen on its last frame while
-                // seeking moved the original beside it, which reads as the swap being
-                // wrong rather than the pane being stale.
-                //
-                // A forced refresh here rebuilds the engine once and puts previewWarm back,
-                // so every later seek takes the normal warm path.
-                rewarm = true
+                previewLoadFailed = false   // these models load
             }.onFailure {
                 // A refusal is already a finished sentence aimed at the user, and it is not
                 // a fault: prefixing it with "Failed:" and dumping a stack trace would
@@ -4941,8 +4942,6 @@ class MainActivity : ComponentActivity() {
                 PipeGuard.release()
                 busy = false
             }
-            // Only now: a refresh asked for while the run still counts as busy is refused.
-            if (rewarm) refreshSwapped(force = true)
         }
     }
 
@@ -4967,7 +4966,6 @@ class MainActivity : ComponentActivity() {
         discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
 
-        var rewarm = false
         lifecycleScope.launch {
             if (!PipeGuard.await("swap", 5000)) {
                 status = pipeBusyMessage(); busy = false; return@launch
@@ -5056,7 +5054,7 @@ class MainActivity : ComponentActivity() {
                 outputFile = it; progress = 1f
                 outputPartial = cancelRequested
                 status = getString(R.string.status_done, it.length() / 1024)
-                rewarm = true
+                previewLoadFailed = false
             }.onFailure {
                 if (it.message == "cancelled") status = getString(R.string.status_cancelled)
                 else if (it is ContentGate.Refused)
@@ -5071,8 +5069,6 @@ class MainActivity : ComponentActivity() {
                 PipeGuard.release()
                 busy = false
             }
-            // Only now: a refresh asked for while the run still counts as busy is refused.
-            if (rewarm) refreshSwapped(force = true)
         }
     }
 
@@ -5341,6 +5337,7 @@ class MainActivity : ComponentActivity() {
                     runCatching { File(cacheDir, "batch_" + (i + 1) + ".mp4").delete() }
             }
 
+            if (done > 0) previewLoadFailed = false
             status = getString(R.string.status_batch_done, done, refused + failed)
             appendLog("batch: %d done, %d refused, %d failed, %.1f s total"
                 .format(done, refused, failed, (System.currentTimeMillis() - t0) / 1000.0))
