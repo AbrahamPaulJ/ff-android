@@ -2161,6 +2161,15 @@ class MainActivity : ComponentActivity() {
                                 // name, so the two models that have nothing BUT this button
                                 // could not be downloaded at all.
                                 onDownloadModel = { m -> onDownloadTapped(m.files) },
+                                // modelsVersion: read again after a retry was asked for.
+                                editorOff = remember(modelsVersion) {
+                                    NativePipe.portraitGuard?.refusal()
+                                },
+                                onEditorRetry = {
+                                    NativePipe.portraitGuard?.forget()
+                                    modelsVersion++
+                                    previewOptionsChanged(hard = true)
+                                },
                                 onDeleteModel = { m ->
                                     // Every file of the row, not just the one it is named
                                     // after: an ncnn model is a param/bin pair.
@@ -2434,13 +2443,16 @@ class MainActivity : ComponentActivity() {
      *
      * The step always goes to the log: #21 and #22 arrived with an empty one, which is why
      * neither could say which model it was. Only the optional LivePortrait set also gets a
-     * message, because only there is there something to do: the next start leaves it out.
+     * message, because only there is there something to do: the second time, the next start
+     * leaves it out.
      */
     private fun noteStall(stage: String) {
         appendLog("loading has been on \"$stage\" for " +
                   LoadWatch.LIMIT_POLLS * LoadWatch.POLL_MS / 1000 + " s")
         if (!PortraitGuard.owns(stage)) return
-        val msg = getString(R.string.status_editor_stalled, stage)
+        val off = NativePipe.portraitGuard?.refusal() != null
+        val msg = getString(if (off) R.string.status_editor_stalled
+                            else R.string.status_editor_stalled_once, stage)
         status = msg
         previewNote = msg
     }

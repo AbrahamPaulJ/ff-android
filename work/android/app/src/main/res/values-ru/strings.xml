@@ -504,8 +504,11 @@
     <string name="gate_subject_driver_video">видео движения</string>
 
     <!-- %1$s is a model step or an underlying reason, which is not translated -->
+    <string name="status_editor_stalled_once">Модели редактора лица перестали загружаться на этом телефоне (%1$s). Полностью закройте приложение и откройте его снова. Если это повторится, редактор лица отключится, а всё остальное загрузится без него.</string>
     <string name="status_editor_stalled">Модели редактора лица перестали загружаться на этом телефоне (%1$s). Полностью закройте приложение и откройте его снова: всё остальное загрузится без них.</string>
-    <string name="status_editor_unavailable">Редактор и аниматор лица на этом телефоне отключены: %1$s. Чтобы попробовать снова, удалите их модели в настройках и скачайте ещё раз.</string>
+    <string name="status_editor_unavailable">Редактор и аниматор лица на этом телефоне отключены: %1$s. Чтобы попробовать снова, откройте «Настройки», «Модели».</string>
+    <string name="set_editor_off">Редактор и аниматор лица на этом телефоне отключены: %1$s.</string>
+    <string name="set_editor_retry">Попробовать снова</string>
     <string name="set_download_failed">Последняя загрузка не удалась: %1$s. Проверьте свободное место и соединение или выберите другой источник ниже и попробуйте снова.</string>
 
     <string name="opt_model_info">Об этих моделях</string>

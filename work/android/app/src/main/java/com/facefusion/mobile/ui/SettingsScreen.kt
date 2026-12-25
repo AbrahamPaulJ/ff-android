@@ -145,6 +145,10 @@ fun SettingsScreen(
      * saying the models were ready.
      */
     onDownloadModel: (ModelRow) -> Unit,
+    /** Why the face editor's models are left out on this phone, null when they are not. */
+    editorOff: String? = null,
+    /** Try them again at the next load. */
+    onEditorRetry: () -> Unit = {},
     /** Start or stop the HTTP server. [lan] binds every interface instead of loopback. */
     onApiToggle: (on: Boolean, lan: Boolean) -> Unit,
     /**
@@ -361,6 +365,15 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        editorOff?.let {
+            Text(
+                stringResource(R.string.set_editor_off, it),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onEditorRetry) { Text(stringResource(R.string.set_editor_retry)) }
             Spacer(Modifier.height(6.dp))
         }
 

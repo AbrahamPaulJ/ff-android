@@ -30,42 +30,56 @@ class LoadStallTest {
         repeat(5) { assertFalse(c.see("")) }
     }
 
-    @Test fun oneClosedLoadIsForgivenAndTwoAreNot() {
+    /** A process whose load hung on [stages] and was then closed. */
+    private fun hangs(s: Memory, build: Long, vararg stages: String) =
+        PortraitGuard(s, build).apply { opening(); stages.forEach { stalled(it) } }
+
+    @Test fun anAppClosedDuringALoadCountsForNothing() {
         val s = Memory()
-        PortraitGuard(s, 116).opening()                 // the process dies here
+        repeat(5) { PortraitGuard(s, 116).opening() }   // the process dies here, five times
         assertNull(PortraitGuard(s, 116).refusal())
-        PortraitGuard(s, 116).opening()                 // and here
-        assertNotNull(PortraitGuard(s, 116).refusal())
     }
 
-    @Test fun aFinishedLoadClearsTheCount() {
-        val g = PortraitGuard(Memory(), 116)
-        repeat(5) { g.opening(); g.finished() }
-        assertNull(g.refusal())
-    }
-
-    @Test fun aStallIsRememberedByTheNextProcessWithItsStep() {
+    @Test fun oneHangIsForgivenAndTwoAreNot() {
         val s = Memory()
-        PortraitGuard(s, 116).apply { opening(); stalled("lp_gencut run") }
+        hangs(s, 116, "lp_motion load")
+        assertNull(PortraitGuard(s, 116).refusal())
+        hangs(s, 116, "lp_gencut run")
         assertTrue(PortraitGuard(s, 116).refusal()!!.contains("lp_gencut run"))
     }
 
+    @Test fun oneLoadStuckOnTwoStepsIsOneHang() {
+        val s = Memory()
+        hangs(s, 116, "lp_motion load", "lp_gencut load")
+        assertNull(PortraitGuard(s, 116).refusal())
+    }
+
+    @Test fun aFinishedLoadClearsTheCount() {
+        val s = Memory()
+        hangs(s, 116, "lp_motion load")
+        PortraitGuard(s, 116).apply { opening(); finished() }
+        hangs(s, 116, "lp_motion load")
+        assertNull(PortraitGuard(s, 116).refusal())
+    }
+
     @Test fun aSlowLoadThatReturnsIsNotRefused() {
-        val g = PortraitGuard(Memory(), 116)
-        g.opening(); g.stalled("lp_gencut load"); g.finished()
-        assertNull(g.refusal())
+        val s = Memory()
+        repeat(2) { hangs(s, 116, "lp_gencut load").finished() }
+        assertNull(PortraitGuard(s, 116).refusal())
     }
 
     @Test fun aNewBuildTriesAgain() {
         val s = Memory()
-        PortraitGuard(s, 116).apply { opening(); stalled("lp_motion load") }
+        repeat(2) { hangs(s, 116, "lp_motion load") }
+        assertNotNull(PortraitGuard(s, 116).refusal())
         assertNull(PortraitGuard(s, 117).refusal())
     }
 
-    @Test fun deletingTheFilesTriesAgain() {
-        val g = PortraitGuard(Memory(), 116)
-        g.opening(); g.stalled("lp_motion load"); g.forget()
-        assertNull(g.refusal())
+    @Test fun askingAgainInSettingsTriesAgain() {
+        val s = Memory()
+        repeat(2) { hangs(s, 116, "lp_motion load") }
+        PortraitGuard(s, 116).forget()
+        assertNull(PortraitGuard(s, 116).refusal())
     }
 
     @Test fun onlyTheLivePortraitSetIsOwned() {

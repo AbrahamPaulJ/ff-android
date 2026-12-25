@@ -59,12 +59,15 @@ class LoadWatch(
  *
  * They are the heaviest graphs in the app and they are optional, so one that hangs must
  * cost the editor and the animator and nothing else. A hang cannot be caught in the process
- * it happens in, only remembered for the next one: hence a count that is written down
- * BEFORE the load and cleared after it, and a reason written while it is stuck.
+ * it happens in, only remembered for the next one: hence a reason and a count, written
+ * while it is stuck and cleared by a load that comes back.
+ *
+ * Only a load that was SEEN to hang counts. An app that was closed during one says nothing
+ * about the graphs: people close apps that are slow.
  *
  * Keyed to the build, like [ModelPaths.rejectedTiers]: the next release may be the one that
- * fixes it. [forget] is the user's own way back, reached by deleting or re-downloading the
- * files.
+ * fixes it. [forget] is the user's own way back: a button in Settings, or deleting or
+ * re-downloading the files.
  */
 class PortraitGuard(private val store: Store, private val build: Long) {
 
@@ -77,33 +80,36 @@ class PortraitGuard(private val store: Store, private val build: Long) {
     private fun current(key: String): String? =
         if (store.get(BUILD) == build.toString()) store.get(key) else null
 
-    private fun write(opens: Int, why: String) =
-        store.put(mapOf(BUILD to build.toString(), OPENS to opens.toString(), WHY to why))
+    private fun write(stalls: Int, why: String) =
+        store.put(mapOf(BUILD to build.toString(), STALLS to stalls.toString(), WHY to why))
 
-    private val opens: Int get() = current(OPENS)?.toIntOrNull() ?: 0
+    private val stalls: Int get() = current(STALLS)?.toIntOrNull() ?: 0
+
+    /** Whether the load going on now has been counted: one load can sit on two steps. */
+    private var counted = false
 
     /** Why the graphs must not be opened, or null when they may be. */
-    @Synchronized fun refusal(): String? {
-        current(WHY)?.takeIf { it.isNotEmpty() }?.let { return it }
-        return if (opens >= MAX_OPENS) "the app was closed twice while their models were loading"
-               else null
-    }
+    @Synchronized fun refusal(): String? =
+        if (stalls >= MAX_STALLS) current(WHY)?.takeIf { it.isNotEmpty() } else null
 
-    @Synchronized fun opening() = write(opens + 1, "")
+    @Synchronized fun opening() { counted = false }
 
     /** The load came back, whatever it answered. Slow is not stuck, so a reason goes too. */
     @Synchronized fun finished() = write(0, "")
 
-    @Synchronized fun stalled(stage: String) = write(opens, "$stage never finished")
+    @Synchronized fun stalled(stage: String) {
+        write(if (counted) stalls else stalls + 1, "$stage never finished")
+        counted = true
+    }
 
     @Synchronized fun forget() = write(0, "")
 
     companion object {
         private const val BUILD = "portrait_build"
-        private const val OPENS = "portrait_opens"
+        private const val STALLS = "portrait_stalls"
         private const val WHY = "portrait_why"
-        /** Two, because one is also what an ordinary swipe-away during a load looks like. */
-        const val MAX_OPENS = 2
+        /** Two loads: one can be a phone that was busy or hot. */
+        const val MAX_STALLS = 2
 
         /** Whether a load step, or a file, belongs to the LivePortrait set. */
         fun owns(name: String): Boolean = name.startsWith("lp_")
