@@ -4710,6 +4710,7 @@ class MainActivity : ComponentActivity() {
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
         var effect = SwapEffect.DONE
 
+        var rewarm = false
         lifecycleScope.launch {
             // The run owns the pipeline for its whole length, minutes on a long clip. The
             // API server gets 503 for the duration, which is the honest answer.
@@ -4881,7 +4882,7 @@ class MainActivity : ComponentActivity() {
                 //
                 // A forced refresh here rebuilds the engine once and puts previewWarm back,
                 // so every later seek takes the normal warm path.
-                refreshSwapped(force = true)
+                rewarm = true
             }.onFailure {
                 // A refusal is already a finished sentence aimed at the user, and it is not
                 // a fault: prefixing it with "Failed:" and dumping a stack trace would
@@ -4903,6 +4904,8 @@ class MainActivity : ComponentActivity() {
                 PipeGuard.release()
                 busy = false
             }
+            // Only now: a refresh asked for while the run still counts as busy is refused.
+            if (rewarm) refreshSwapped(force = true)
         }
     }
 
@@ -4927,6 +4930,7 @@ class MainActivity : ComponentActivity() {
         discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
 
+        var rewarm = false
         lifecycleScope.launch {
             if (!PipeGuard.await("swap", 5000)) {
                 status = pipeBusyMessage(); busy = false; return@launch
@@ -5015,7 +5019,7 @@ class MainActivity : ComponentActivity() {
                 outputFile = it; progress = 1f
                 outputPartial = cancelRequested
                 status = getString(R.string.status_done, it.length() / 1024)
-                refreshSwapped(force = true)
+                rewarm = true
             }.onFailure {
                 if (it.message == "cancelled") status = getString(R.string.status_cancelled)
                 else if (it is ContentGate.Refused)
@@ -5030,6 +5034,8 @@ class MainActivity : ComponentActivity() {
                 PipeGuard.release()
                 busy = false
             }
+            // Only now: a refresh asked for while the run still counts as busy is refused.
+            if (rewarm) refreshSwapped(force = true)
         }
     }
 
