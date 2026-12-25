@@ -591,6 +591,9 @@ class MainActivity : ComponentActivity() {
     private var refreshPending = false
     private var refreshPendingForce = false
 
+    /** A look at the faces found the pipeline taken: ask again when the redraw has ended. */
+    private var faceLookMissed = false
+
     /** The preview's last load failed, and nothing that could change that has changed. */
     private var previewLoadFailed = false
 
@@ -1863,8 +1866,9 @@ class MainActivity : ComponentActivity() {
                                 soft.width, soft.height)
                         }.getOrNull()
                     }
-                    // Null is a look that did not happen, which decides nothing: the next
-                    // frame of this target asks again.
+                    // Null is a look that did not happen, which decides nothing. A photo has
+                    // no next frame to ask again with, so the end of the redraw does.
+                    faceLookMissed = found == null
                     if (decide && found != null) {
                         // Once per target, whatever the answer: a user who turns the
                         // overlay back off must not have it turned on again by the next
@@ -3349,6 +3353,10 @@ class MainActivity : ComponentActivity() {
                     val f = refreshPendingForce
                     refreshPendingForce = false
                     refreshSwapped(force = f)
+                } else if (faceLookMissed) {
+                    // Once per redraw that ends, never in a loop of its own.
+                    faceLookMissed = false
+                    faceDetectNonce++
                 }
             }
         }
