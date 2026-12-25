@@ -484,7 +484,7 @@ class VideoSwapper(
                 if (inIx >= 0) {
                     val n = extractor.readSampleData(decoder.getInputBuffer(inIx)!!, 0)
                     val pts = extractor.sampleTime
-                    if (n < 0 || pts > trimEndUs) {
+                    if (n < 0 || VideoRules.pastEnd(pts, trimEndUs)) {
                         decoder.queueInputBuffer(inIx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         sawInputEOS = true
                     } else {
