@@ -3342,7 +3342,10 @@ class MainActivity : ComponentActivity() {
                         swappedFrame = out.bitmap; previewNote = null
                         // For a still this pane IS the result, so a new one is a different
                         // image from the one the Save button reported saving.
-                        if (targetImage != null) { savedUri = null; savedPathLabel = null }
+                        // Unless a talking photo's video is there: the marker is about that.
+                        if (targetImage != null && outputFile == null) {
+                            savedUri = null; savedPathLabel = null
+                        }
                     }
                 }
             } finally {
