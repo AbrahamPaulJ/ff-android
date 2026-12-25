@@ -489,8 +489,10 @@ android {
         // 115 = models can download from hf-mirror.com (issue #18).
         // 116 = 0.9.42, the ff-android name and icon: built once, never released.
         // 117 = the same plus the loading and download fixes (#21, #22, #24) and #23.
-        versionCode = 118
-        versionName = "0.9.44$variantTag"    // "-dev" == NO content gate
+        // 118 = 0.9.44, sound that is not AAC is encoded before it goes into the MP4.
+        // 119 = 0.9.45, a local batch: results that got lost, codecs given back, the API answer.
+        versionCode = 119
+        versionName = "0.9.45$variantTag"    // "-dev" == NO content gate
         setProperty("archivesBaseName", "ff-android-$versionName")
         manifestPlaceholders["appLabel"] = appLabel
         ndk { abiFilters += "arm64-v8a" }
