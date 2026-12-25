@@ -29,6 +29,12 @@ class OutputRulesTest {
         assertFalse("models" in swept)
     }
 
+    @Test fun aRecordingIsKeptForWhatItHolds() {
+        assertTrue(OutputRules.keepRecording(closed = true, pictures = 1))
+        assertFalse(OutputRules.keepRecording(closed = true, pictures = 0))
+        assertFalse(OutputRules.keepRecording(closed = false, pictures = 900))
+    }
+
     @Test fun aRebuiltScreenDoesNotSweepAgain() {
         // The recording the old screen is still closing would be among the files.
         assertTrue(OutputRules.firstSweep())

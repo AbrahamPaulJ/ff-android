@@ -16,6 +16,13 @@ object OutputRules {
     fun orphans(names: List<String>, keep: String?): List<String> =
         names.filter { isOutput(it) && it != keep }
 
+    /**
+     * Whether a recording is worth keeping: its file was closed properly, [closed], and it
+     * holds [pictures] frames. Why it stopped is not the question. An encoder that fails
+     * ten minutes in has still written ten minutes, and nobody can record them again.
+     */
+    fun keepRecording(closed: Boolean, pictures: Int): Boolean = closed && pictures > 0
+
     private val swept = AtomicBoolean(false)
 
     /**

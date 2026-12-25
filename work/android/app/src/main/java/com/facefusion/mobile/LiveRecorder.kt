@@ -48,6 +48,11 @@ class LiveRecorder(
     private val lock = Any()
 
     @Volatile private var failed: String? = null
+
+    /**
+     * What went wrong. With a file from [stop] it is why that file ends early, without one
+     * it is why there is none.
+     */
     val error: String? get() = failed
 
     /**
@@ -182,7 +187,10 @@ class LiveRecorder(
             queueBgrFrame(enc, ix, bgr, w, h, ptsUs) { onLog("recorder: $it") }
             frames++
         }.onFailure {
-            microphone?.close()
+            // The sound ends where the picture does, and is kept with it: see [stop].
+            runCatching { microphone?.stop() }.onFailure { m ->
+                loseSound(m, "the microphone failed")
+            }
             failed = codecWhy(it, "encode failed")
             onLog("recorder: $failed")
         }
@@ -197,7 +205,8 @@ class LiveRecorder(
      * an unplayable file in front of the user with no way to tell it from a real one.
      *
      * A recording whose SOUND failed is worth keeping: it is returned without the sound
-     * and [soundError] says why.
+     * and [soundError] says why. So is one that broke off: it is returned up to the frame
+     * that failed and [error] says why.
      */
     fun stop(): File? = synchronized(lock) {
         stopped = true
@@ -212,19 +221,23 @@ class LiveRecorder(
             if (ix >= 0)
                 enc.queueInputBuffer(ix, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drain(true)
-        }.onFailure { failed = codecWhy(it, "encoder finalization failed") }
+        }.onFailure {
+            // An encoder that failed on a frame fails here as well: the first is the reason.
+            if (failed == null) failed = codecWhy(it, "encoder finalization failed")
+        }
         runCatching { enc.stop() }
         runCatching { enc.release() }
         encoder = null
         // ⚠ stop() on a muxer that was never started throws. It is only started once the
         // encoder has produced a format, which never happens if the first frame failed.
-        if (muxing) runCatching { muxer?.stop() }
-            .onFailure { failed = codecWhy(it, "muxer finalization failed") }
+        val closed = muxing && runCatching { muxer!!.stop() }
+            .onFailure { if (failed == null) failed = codecWhy(it, "muxer finalization failed") }
+            .isSuccess
         runCatching { muxer?.release() }
         muxer = null
         muxing = false
         try {
-            if (failed != null || frames == 0 || !muxingEverStarted) {
+            if (!OutputRules.keepRecording(closed, pictures)) {
                 cleanupFailed(); return null
             }
             // mergeInto writes a file of its own and puts it in this one's place only when
@@ -238,7 +251,8 @@ class LiveRecorder(
         }
     }
 
-    private var muxingEverStarted = false
+    /** Encoded frames the file holds. */
+    private var pictures = 0
 
     private fun cleanupFailed() {
         runCatching { out.delete() }
@@ -260,7 +274,6 @@ class LiveRecorder(
                         track = muxer!!.addTrack(enc.outputFormat)
                         muxer!!.start()
                         muxing = true
-                        muxingEverStarted = true
                     }
                 }
                 ix >= 0 -> {
@@ -271,6 +284,7 @@ class LiveRecorder(
                         buf.position(info.offset)
                         buf.limit(info.offset + info.size)
                         muxer!!.writeSampleData(track, buf, info)
+                        pictures++
                     }
                     enc.releaseOutputBuffer(ix, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return

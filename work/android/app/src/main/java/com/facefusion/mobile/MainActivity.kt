@@ -4263,7 +4263,7 @@ class MainActivity : ComponentActivity() {
             }
             val err = rec.error
             when {
-                err != null -> status = getString(R.string.status_failed, err)
+                out == null && err != null -> status = getString(R.string.status_failed, err)
                 out == null -> status = getString(R.string.status_live_rec_empty)
                 else -> {
                     outputFile = out
@@ -4272,6 +4272,8 @@ class MainActivity : ComponentActivity() {
                     // Asked for with sound and kept without it: said where Live says
                     // things, because the save's own line replaces the status.
                     if (rec.soundError != null) liveNote = getString(R.string.live_rec_no_sound)
+                    // Kept up to where it broke off, which matters more than the sound.
+                    if (err != null) liveNote = getString(R.string.live_rec_cut_short, err)
                     // HERE, in the coroutine that outlives the screen. A recording also ends
                     // because the screen is being rebuilt, and a save started on that
                     // screen's own scope never ran: the clip was finished and nobody had it.
