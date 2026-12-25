@@ -385,7 +385,7 @@ class MainActivity : ComponentActivity() {
     private var liveBrushKeepOriginal by mutableStateOf(false)
 
     /** The Live recording in flight, and whether the UI should say so -- roadmap 13b. */
-    private var liveRecorder: LiveRecorder? = null
+    @Volatile private var liveRecorder: LiveRecorder? = null   // read per frame by the feed
     private var liveRecording by mutableStateOf(false)
     private var liveMicrophone by mutableStateOf(false)
     private var liveFinalizing by mutableStateOf(false)
@@ -4495,6 +4495,13 @@ class MainActivity : ComponentActivity() {
                     // The recording goes with it. See finishLiveRecording: a refused
                     // run leaves no output anywhere else in this app.
                     runOnUiThread { finishLiveRecording(discard = true); stopLive() }
+                } else if (liveRecorder?.error != null) {
+                    // It broke off and takes no more frames: end it now, keep what it has
+                    // and say so, not minutes later when somebody presses stop. Asked again
+                    // over there, because a new recording may have begun by then.
+                    runOnUiThread {
+                        if (liveRecorder?.error != null) finishLiveRecording(discard = false)
+                    }
                 }
                 if (shot.bitmap != null) {
                     liveFrame = shot.bitmap
