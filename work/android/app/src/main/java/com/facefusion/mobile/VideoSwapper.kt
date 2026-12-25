@@ -203,8 +203,8 @@ class VideoSwapper(
         val uprightW = if (rotation == 90 || rotation == 270) height else width
         val uprightH = if (rotation == 90 || rotation == 270) width else height
 
-        val inFps = if (vf.containsKey(MediaFormat.KEY_FRAME_RATE))
-            vf.getInteger(MediaFormat.KEY_FRAME_RATE) else 30
+        val inFps = VideoRules.frameRate(if (vf.containsKey(MediaFormat.KEY_FRAME_RATE))
+            vf.getInteger(MediaFormat.KEY_FRAME_RATE) else null)
         // Never above the input: duplicating frames would cost a full swap each and add
         // nothing. 0 (or anything silly) means "keep the input rate".
         val fps = if (outputFps in 1..inFps) outputFps else inFps

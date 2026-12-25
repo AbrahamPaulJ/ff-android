@@ -105,7 +105,8 @@ class PortraitVideo(
                                 release(); r
                             }
                         }.getOrDefault(0)).let { ((it % 360) + 360) % 360 }
-            val inFps = if (vf.containsKey(MediaFormat.KEY_FRAME_RATE)) vf.getInteger(MediaFormat.KEY_FRAME_RATE) else 30
+            val inFps = VideoRules.frameRate(if (vf.containsKey(MediaFormat.KEY_FRAME_RATE))
+                vf.getInteger(MediaFormat.KEY_FRAME_RATE) else null)
             rate = minOf(fps, inFps)
             inRate = inFps
             val durUs = if (vf.containsKey(MediaFormat.KEY_DURATION)) vf.getLong(MediaFormat.KEY_DURATION) else 0L

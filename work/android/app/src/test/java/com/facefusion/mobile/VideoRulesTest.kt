@@ -20,6 +20,13 @@ class VideoRulesTest {
         assertTrue(VideoRules.pastEnd(1_200_001, 200_000))
     }
 
+    @Test fun aRateOfNothingIsTakenAsThirty() {
+        assertEquals(30, VideoRules.frameRate(0))
+        assertEquals(30, VideoRules.frameRate(-1))
+        assertEquals(30, VideoRules.frameRate(null))
+        assertEquals(24, VideoRules.frameRate(24))
+    }
+
     @Test fun aClipWithNoEndMarkIsReadToItsEnd() {
         assertFalse(VideoRules.pastEnd(0, Long.MAX_VALUE))
         assertFalse(VideoRules.pastEnd(7_200_000_000, Long.MAX_VALUE))

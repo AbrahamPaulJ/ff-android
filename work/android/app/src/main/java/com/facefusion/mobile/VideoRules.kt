@@ -18,4 +18,13 @@ object VideoRules {
      * The subtraction is on this side because "no end" is Long.MAX_VALUE.
      */
     fun pastEnd(ptsUs: Long, endUs: Long): Boolean = ptsUs - REORDER_US > endUs
+
+    /**
+     * The clip's frame rate from what its track says, [reported], or null when it says
+     * nothing.
+     *
+     * Some files say 0, which is the same as nothing. Taken at its word the encoder was
+     * asked for a video of 0 frames per second, and the run ended there.
+     */
+    fun frameRate(reported: Int?): Int = reported?.takeIf { it > 0 } ?: 30
 }
