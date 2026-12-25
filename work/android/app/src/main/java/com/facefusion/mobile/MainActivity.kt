@@ -4242,10 +4242,13 @@ class MainActivity : ComponentActivity() {
                     outputFile = out
                     outputPartial = false
                     status = getString(R.string.status_live_rec_saved, rec.frameCount)
-                    saveToGallery(out)
                     // Asked for with sound and kept without it: said where Live says
                     // things, because the save's own line replaces the status.
                     if (rec.soundError != null) liveNote = getString(R.string.live_rec_no_sound)
+                    // HERE, in the coroutine that outlives the screen. A recording also ends
+                    // because the screen is being rebuilt, and a save started on that
+                    // screen's own scope never ran: the clip was finished and nobody had it.
+                    saveNow(out)
                 }
             }
         }
@@ -5378,26 +5381,28 @@ class MainActivity : ComponentActivity() {
 
     /** The finished video, into the shared Movies collection. */
     private fun saveToGallery(file: File) {
-        lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) { GallerySaver.save(this@MainActivity, file) }
-            r.onSuccess {
-                val label = "Movies/" + GallerySaver.FOLDER + "/" + file.name
-                // The marker belongs to the result ON SCREEN. The copy of a long clip takes
-                // seconds and nothing holds Swap for it, so a save can end after a newer
-                // run has taken the screen: marking the screen with it called the new
-                // result saved under the old clip's name, and Share sent the old clip.
-                if (outputFile == file) { savedUri = it; savedPathLabel = label }
-                // Remember it against the CLIP as well as the screen, so swiping away and
-                // back does not offer to save it a second time.
-                if (batchQueue.any { q -> q.output == file })
-                    batchQueue = batchQueue.map { q ->
-                        if (q.output == file) q.copy(savedUri = it) else q
-                    }
-                status = getString(R.string.status_saved_movies)
-                toast(getString(R.string.toast_saved_to, label))
-            }.onFailure {
-                status = getString(R.string.status_save_failed, it.message ?: "")
-            }
+        lifecycleScope.launch { saveNow(file) }
+    }
+
+    private suspend fun saveNow(file: File) {
+        val r = withContext(Dispatchers.IO) { GallerySaver.save(applicationContext, file) }
+        r.onSuccess {
+            val label = "Movies/" + GallerySaver.FOLDER + "/" + file.name
+            // The marker belongs to the result ON SCREEN. The copy of a long clip takes
+            // seconds and nothing holds Swap for it, so a save can end after a newer
+            // run has taken the screen: marking the screen with it called the new
+            // result saved under the old clip's name, and Share sent the old clip.
+            if (outputFile == file) { savedUri = it; savedPathLabel = label }
+            // Remember it against the CLIP as well as the screen, so swiping away and
+            // back does not offer to save it a second time.
+            if (batchQueue.any { q -> q.output == file })
+                batchQueue = batchQueue.map { q ->
+                    if (q.output == file) q.copy(savedUri = it) else q
+                }
+            status = getString(R.string.status_saved_movies)
+            toast(getString(R.string.toast_saved_to, label))
+        }.onFailure {
+            status = getString(R.string.status_save_failed, it.message ?: "")
         }
     }
 
