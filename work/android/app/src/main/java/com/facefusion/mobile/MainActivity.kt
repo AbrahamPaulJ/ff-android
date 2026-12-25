@@ -4743,6 +4743,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The pipeline for a run that has set [busy], or false with the reason in [status].
+     *
+     * This screen's own redraw is waited for however long it takes: it may be loading the
+     * models, and it ends by itself. Nobody else is. What the last run made is still there
+     * when this says no, so a run deletes it only after a yes.
+     */
+    private suspend fun pipelineForRun(who: String): Boolean {
+        if (previewBusy) status = getString(R.string.status_loading_models)
+        while (previewBusy && !cancelRequested) delay(50)
+        val got = !cancelRequested && PipeGuard.await(who, 5000)
+        if (cancelRequested) {
+            if (got) PipeGuard.release()
+            status = getString(R.string.status_cancelled)
+            return false
+        }
+        if (!got) { status = pipeBusyMessage(); return false }
+        // That redraw may have drawn into the pane the run is about to use.
+        previewWarm = false
+        clearPreviewFrames()
+        return true
+    }
+
     private fun runSwap() {
         if (opts.swapsFace && sourceUri == null) return
         val tgt = targetFile ?: return
@@ -4755,24 +4778,20 @@ class MainActivity : ComponentActivity() {
         invalidatePreview()
         cancelRequested = false
         busy = true; progress = 0f; log = ""
-        // Deletes the PREVIOUS run's file, not merely the reference to it.
-        discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
         var effect = SwapEffect.DONE
 
         lifecycleScope.launch {
             // The run owns the pipeline for its whole length, minutes on a long clip. The
             // API server gets 503 for the duration, which is the honest answer.
-            if (!PipeGuard.await("swap", 5000)) {
-                status = pipeBusyMessage()
-                busy = false
-                return@launch
-            }
+            if (!pipelineForRun("swap")) { busy = false; return@launch }
             // ⚠ try/finally around everything after the acquire, as runBatch has. This
             // coroutine lives in lifecycleScope, so an Activity that is recreated mid-run (a
             // theme or font size change, a fold) CANCELS it, and without this the guard was
             // never handed back: the new screen found the models busy until a force stop.
             try {
+            // Deletes the PREVIOUS run's file, not merely the reference to it.
+            discardOutput()
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val models = modelDir()
@@ -4963,15 +4982,13 @@ class MainActivity : ComponentActivity() {
         invalidatePreview()
         cancelRequested = false
         busy = true; progress = 0f; log = ""
-        discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
 
         lifecycleScope.launch {
-            if (!PipeGuard.await("swap", 5000)) {
-                status = pipeBusyMessage(); busy = false; return@launch
-            }
+            if (!pipelineForRun("swap")) { busy = false; return@launch }
             // try/finally for the same reason as runSwap: a cancelled run still hands back.
             try {
+            discardOutput()
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val models = modelDir()
@@ -5104,20 +5121,7 @@ class MainActivity : ComponentActivity() {
         invalidatePreview()
         cancelRequested = false
         busy = true; progress = 0f; log = ""
-        discardOutput()
         preview = null; framesDone = 0; framesTotal = 0; elapsedS = 0.0
-
-        // Item 0 IS the visible target; the queue has held it since the pick.
-        //
-        // ⚠ The PREVIOUS run's files are deleted here, not merely forgotten. Pressing Swap
-        // twice used to null out every `output` and leave twelve full-size videos on disk
-        // that nothing listed and nothing could play -- they survived until the next cold
-        // start, when onCreate's sweep found them. Anything auto-saved is already a
-        // separate copy in the gallery and is unaffected.
-        batchQueue = batchQueue.map {
-            it.output?.let { f -> runCatching { f.delete() } }
-            it.copy(state = BatchState.Waiting, output = null, detail = null, thumb = null)
-        }
 
         // The foreground service, for the process rather than for the work. See
         // BatchService: it stops Android reclaiming the app mid-batch and puts a progress
@@ -5129,11 +5133,17 @@ class MainActivity : ComponentActivity() {
         BatchService.start(this)
 
         lifecycleScope.launch {
-            if (!PipeGuard.await("batch", 5000)) {
-                status = pipeBusyMessage(); busy = false
-                BatchStatus.end(); BatchService.stop(this@MainActivity)
-                return@launch
+            var got = false
+            try {
+                got = pipelineForRun("batch")
+            } finally {
+                // Also when this screen goes away during the wait.
+                if (!got) {
+                    busy = false
+                    BatchStatus.end(); BatchService.stop(this@MainActivity)
+                }
             }
+            if (!got) return@launch
             // ⚠ try/finally around EVERYTHING after the acquire, for the same reason
             // DownloadService wraps its whole run. This coroutine lives in lifecycleScope,
             // so the Activity going away CANCELS it mid-clip -- and without this the
@@ -5142,6 +5152,18 @@ class MainActivity : ComponentActivity() {
             // would also stay true for ever, leaving BatchService's notify thread spinning
             // behind an ongoing notification that cannot be swiped away.
             try {
+            discardOutput()
+            // Item 0 IS the visible target; the queue has held it since the pick.
+            //
+            // ⚠ The PREVIOUS run's files are deleted here, not merely forgotten. Pressing
+            // Swap twice used to null out every `output` and leave twelve full-size videos
+            // on disk that nothing listed and nothing could play -- they survived until the
+            // next cold start, when onCreate's sweep found them. Anything auto-saved is
+            // already a separate copy in the gallery and is unaffected.
+            batchQueue = batchQueue.map {
+                it.output?.let { f -> runCatching { f.delete() } }
+                it.copy(state = BatchState.Waiting, output = null, detail = null, thumb = null)
+            }
             val t0 = System.currentTimeMillis()
             val setup = withContext(Dispatchers.Default) {
                 runCatching {
