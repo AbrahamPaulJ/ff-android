@@ -94,7 +94,11 @@ class BatchService : Service() {
 
     private fun build(): Notification {
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0,
+            // As the launcher opens it: that brings the running screen back. A bare
+            // component intent put a second, empty one on top of it.
+            Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val cancel = PendingIntent.getService(
