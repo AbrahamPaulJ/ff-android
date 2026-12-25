@@ -145,6 +145,9 @@ fun SettingsScreen(
      * saying the models were ready.
      */
     onDownloadModel: (ModelRow) -> Unit,
+    /** A better model set for this phone, offered and never fetched by itself. */
+    setOffer: ModelDownload.Offer? = null,
+    onTakeOffer: (ModelDownload.Offer) -> Unit = {},
     /** Why the face editor's models are left out on this phone, null when they are not. */
     editorOff: String? = null,
     /** Try them again at the next load. */
@@ -365,6 +368,17 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        setOffer?.let { o ->
+            Text(
+                stringResource(R.string.set_better_set, o.set, mb(o.bytes)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton({ onTakeOffer(o) }, enabled = !ModelDownload.running) {
+                Text(stringResource(R.string.set_download))
+            }
             Spacer(Modifier.height(6.dp))
         }
 

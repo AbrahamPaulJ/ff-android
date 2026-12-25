@@ -78,6 +78,25 @@ object DownloadRules {
     fun manifestOrder(inUse: String, chain: List<String>): List<String> =
         (listOf(inUse) + chain).filter { it.isNotEmpty() }.distinct()
 
+    /**
+     * The set to offer a phone that runs [inUse], or null when it has the best one there is.
+     *
+     * [chain] is what the chip can load, the best first, without the sets it has refused, so
+     * whatever [isPublished] before [inUse] was published after this phone was set up.
+     */
+    fun betterSet(inUse: String, chain: List<String>, isPublished: (String) -> Boolean): String? =
+        if (inUse !in chain) null else chain.takeWhile { it != inUse }.firstOrNull(isPublished)
+
+    /**
+     * [names] in the order to fetch them: the [detector]'s files last.
+     *
+     * The app takes a set to be on the phone, and runs it, once its detector is there. First
+     * in line, a move to a better set that broke off half way left the phone with a set it
+     * could not run instead of the one it had.
+     */
+    fun detectorLast(names: List<String>, detector: List<String>): List<String> =
+        names.filter { it !in detector } + names.filter { it in detector }
+
     /** Worth asking again: the server is busy or broke. A 403 or 404 will not change. */
     fun retryable(code: Int): Boolean = code == 408 || code == 416 || code == 429 || code >= 500
 

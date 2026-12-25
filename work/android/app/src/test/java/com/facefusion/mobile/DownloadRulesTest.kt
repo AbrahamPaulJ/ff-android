@@ -9,6 +9,29 @@ import org.junit.Test
 
 class DownloadRulesTest {
 
+    @Test fun aBetterSetPublishedLaterIsOffered() {
+        val chain = listOf("v81s97", "v81", "v73", "v68")
+        val hosted = setOf("v68", "v73", "v81")
+        assertEquals("v81", DownloadRules.betterSet("v73", chain) { it in hosted })
+        assertEquals("v81s97", DownloadRules.betterSet("v73", chain) { it in hosted + "v81s97" })
+    }
+
+    @Test fun nothingIsOfferedToAPhoneOnItsBestSet() {
+        val hosted = setOf("v68", "v73", "v79")
+        assertEquals(null, DownloadRules.betterSet("v79", listOf("v79", "v73", "v68")) { it in hosted })
+        // A better one that is not published, and a worse one that is.
+        assertEquals(null, DownloadRules.betterSet("v73", listOf("v81", "v73", "v68")) { it in hosted })
+        // The other runtime has one set, and it is not in the chip's chain.
+        assertEquals(null, DownloadRules.betterSet("ncnn", listOf("v79", "v73")) { it in hosted })
+    }
+
+    @Test fun aSetIsInUseOnlyWhenItIsWhole() {
+        assertEquals(listOf("fan2d_v81.bin", "arcface_v81.bin", "yoloface_v81.bin"),
+                     DownloadRules.detectorLast(
+                         listOf("yoloface_v81.bin", "fan2d_v81.bin", "arcface_v81.bin"),
+                         ModelPaths.filesFor("v81", "yoloface")))
+    }
+
     private val checker = 11_437_456L   // nsfw_2_sim.ncnn.bin, issue #24
 
     @Test fun aFullPhoneIsToldBothNumbers() {

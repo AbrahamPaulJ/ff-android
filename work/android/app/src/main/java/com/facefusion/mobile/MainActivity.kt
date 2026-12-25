@@ -609,6 +609,9 @@ class MainActivity : ComponentActivity() {
      */
     private var hostedFiles by mutableStateOf<Map<String, Long>>(emptyMap())
 
+    /** A better model set published for this chip since the one in use was fetched. */
+    private var setOffer by mutableStateOf<ModelDownload.Offer?>(null)
+
     /**
      * Where the pipeline was, last time this screen had it.
      *
@@ -2161,6 +2164,8 @@ class MainActivity : ComponentActivity() {
                                 // name, so the two models that have nothing BUT this button
                                 // could not be downloaded at all.
                                 onDownloadModel = { m -> onDownloadTapped(m.files) },
+                                setOffer = setOffer,
+                                onTakeOffer = { o -> onDownloadTapped(o.files, o.set) },
                                 // modelsVersion: read again after a retry was asked for.
                                 editorOff = remember(modelsVersion) {
                                     NativePipe.portraitGuard?.refusal()
@@ -2598,13 +2603,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshHostedFiles() = lifecycleScope.launch(Dispatchers.IO) {
+        val root = runCatching { ModelDownload.readManifest() }.getOrNull()
         val hosted = runCatching {
             // The set in use first: its rows are the ones this answers for.
             ModelDownload.manifestFor(
-                DownloadRules.manifestOrder(tier, tierChain).joinToString(","))
+                DownloadRules.manifestOrder(tier, tierChain).joinToString(","), root!!)
                 .second.associate { it.name to it.bytes }
         }.getOrDefault(emptyMap())
-        withContext(Dispatchers.Main) { hostedFiles = hosted }
+        val offer = runCatching {
+            ModelDownload.offer(modelDir(), tier, tierChain, root!!)
+        }.getOrNull()
+        withContext(Dispatchers.Main) { hostedFiles = hosted; setOffer = offer }
     }
 
     // ------------------------------------------------------------------ remote API
@@ -2770,8 +2779,9 @@ class MainActivity : ComponentActivity() {
      * @param only the LOCAL filenames to fetch, or null for "whatever this device needs".
      *   A Settings row passes its own files, which is the ONLY way to reach the enhancer
      *   and the lip syncer -- the null path excludes them by name.
+     * @param set the model set those names belong to, when it is not the one in use.
      */
-    private fun onDownloadTapped(only: List<String>? = null): Boolean {
+    private fun onDownloadTapped(only: List<String>? = null, set: String? = null): Boolean {
         // One download at a time: the service drops a second request without a word. Said
         // here instead, and before the request can replace what the running download will
         // report when it ends. False when the request was not taken.
@@ -2794,6 +2804,7 @@ class MainActivity : ComponentActivity() {
             .takeIf { it != "hyperswap" && ModelPaths.missing(this, tier, it) == listOf(it) }
             ?.let { ModelPaths.filesFor(tier, it) }
             ?.takeIf { it.isNotEmpty() }
+        pendingSet = set
         if (ModelDownload.isMetered(this)) confirmMetered = true else beginDownload()
         return true
     }
@@ -2803,6 +2814,7 @@ class MainActivity : ComponentActivity() {
 
     /** What [beginDownload] will ask for; see [onDownloadTapped]. */
     private var pendingDownload: List<String>? = null
+    private var pendingSet: String? = null
 
     /**
      * The processor to switch ON once its model lands, or null.
@@ -2827,7 +2839,8 @@ class MainActivity : ComponentActivity() {
         //
         // Files asked for BY NAME are named after the set in use, so that set is asked
         // for first (DownloadRules.manifestOrder). The bulk fetch keeps the chain's order.
-        val order = if (pendingDownload != null) DownloadRules.manifestOrder(tier, tierChain)
+        val order = if (pendingSet != null) listOfNotNull(pendingSet)
+                    else if (pendingDownload != null) DownloadRules.manifestOrder(tier, tierChain)
                     else tierChain
         DownloadService.start(this, order.joinToString(","), pendingDownload)
     }

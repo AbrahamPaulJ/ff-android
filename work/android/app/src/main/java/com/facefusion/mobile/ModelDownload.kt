@@ -163,10 +163,9 @@ object ModelDownload {
      *
      * A single tier is still accepted: a string with no comma is a one-entry chain.
      */
-    fun manifestFor(chain: String): Pair<String, List<Entry>> {
+    fun manifestFor(chain: String, root: JSONObject = readManifest()): Pair<String, List<Entry>> {
         val want = chain.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         if (want.isEmpty()) error("no tier requested")
-        val root = JSONObject(readText(base + "manifest.json"))
         val tiers = root.optJSONObject("tiers") ?: JSONObject()
         val tier = want.firstOrNull { tiers.has(it) || root.has(legacyKey(it)) }
             ?: error("no models published for any of " + want.joinToString(", "))
@@ -181,6 +180,30 @@ object ModelDownload {
             Entry(remote.substringAfterLast('/'), o.getLong("bytes"), o.getString("sha256"),
                   remote)
         }
+    }
+
+    /** The manifest itself, for a caller with more than one question. Network; not on main. */
+    fun readManifest(): JSONObject = JSONObject(readText(base + "manifest.json"))
+
+    /** A better model set than the one in use: its name, the files to fetch, their size. */
+    data class Offer(val set: String, val files: List<String>, val bytes: Long)
+
+    /**
+     * What Settings may offer a phone that runs [inUse], or null.
+     *
+     * The required files, and those optional ones the phone already has in the set it is
+     * on: moving must not take the enhancer or the chosen swapper away.
+     */
+    fun offer(dir: File, inUse: String, chain: List<String>, root: JSONObject): Offer? {
+        if (!ModelPaths.present(dir, inUse, "yoloface")) return null
+        val tiers = root.optJSONObject("tiers") ?: return null
+        val set = DownloadRules.betterSet(inUse, chain) { tiers.has(it) } ?: return null
+        val skip = OPTIONAL_MODELS
+            .filter { it == "wav2lip" || !ModelPaths.present(dir, inUse, it) }
+            .flatMap { ModelPaths.filesFor(set, it) }
+        val todo = missing(dir, manifestFor(set, root).second.filterNot { it.name in skip })
+        return if (todo.isEmpty()) null
+               else Offer(set, todo.map { it.name }, todo.sumOf { it.bytes })
     }
 
     /**
@@ -311,7 +334,10 @@ object ModelDownload {
             // Asked for by name, so fetch it even if a file of the right length is already
             // there: the row's other states (present, outdated) are what decide whether
             // the button says Download or Update, and Update means re-fetch.
-            val todo = if (only != null) entries else missing(dir, entries)
+            val wanted = if (only != null) entries else missing(dir, entries)
+            val order = DownloadRules.detectorLast(wanted.map { it.name },
+                                                   ModelPaths.filesFor(tier, "yoloface"))
+            val todo = wanted.sortedBy { order.indexOf(it.name) }
             // Say WHAT is about to be fetched and what was kept. A download that quietly
             // re-fetches a 196 MB file it already has, and one that fetches only the file
             // you asked for, look identical from outside -- a progress bar and a wait.

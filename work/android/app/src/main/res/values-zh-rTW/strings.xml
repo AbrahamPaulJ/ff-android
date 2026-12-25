@@ -526,6 +526,7 @@
     <string name="status_editor_stalled_once">人臉編輯器的模型在這支手機上停止載入（%1$s）。請完全關閉應用程式後重新開啟。如果再次發生，人臉編輯器將被關閉，其他功能照常載入。</string>
     <string name="status_editor_stalled">人臉編輯器的模型在這支手機上停止載入（%1$s）。請完全關閉應用程式後重新開啟：其他功能將不載入這些模型，照常使用。</string>
     <string name="status_editor_unavailable">人臉編輯器和動畫在這支手機上已關閉：%1$s。如需重試，請開啟「設定」中的「模型」。</string>
+    <string name="set_better_set">有適合這支手機的新模型組：%1$s，%2$s。</string>
     <string name="set_editor_off">人臉編輯器和動畫在這支手機上已關閉：%1$s。</string>
     <string name="set_editor_retry">重試</string>
     <string name="set_download_failed">上次下載失敗：%1$s。請檢查可用儲存空間和網路連線，或在下方選擇另一個來源後重試。</string>

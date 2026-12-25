@@ -651,6 +651,7 @@ Turning it off runs your own Swap settings instead. This is experimental: the en
     <string name="status_editor_stalled_once">The face editor\'s models stopped loading on this phone (%1$s). Close the app completely and open it again. If it happens once more, the face editor is switched off and everything else loads without it.</string>
     <string name="status_editor_stalled">The face editor\'s models stopped loading on this phone (%1$s). Close the app completely and open it again: everything else will then load without them.</string>
     <string name="status_editor_unavailable">The face editor and animator are off on this phone: %1$s. To try them again, open Settings, Models.</string>
+    <string name="set_better_set">A newer model set for this phone is available: %1$s, %2$s.</string>
     <string name="set_editor_off">The face editor and animator are off on this phone: %1$s.</string>
     <string name="set_editor_retry">Try them again</string>
     <string name="set_download_failed">The last download failed: %1$s. Check the free storage and the connection, or pick the other source below, then try again.</string>
