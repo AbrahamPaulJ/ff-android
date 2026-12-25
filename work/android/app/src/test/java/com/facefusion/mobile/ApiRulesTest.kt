@@ -7,6 +7,14 @@ import org.junit.Test
 
 class ApiRulesTest {
 
+    @Test fun bothHalvesOfAnInterruptedRequestAreSwept() {
+        for (n in listOf("api_in.mp4", "api_in_123.mp4", "api_out.mp4", "api_out_123.mp4"))
+            assertTrue(n, ApiRules.isLeftover(n))
+        // The screen's own files live in the same folder.
+        for (n in listOf("target.mp4", "voice.m4a", "batch_2.mp4", "live_mic_1.m4a"))
+            assertFalse(n, ApiRules.isLeftover(n))
+    }
+
     @Test fun aScriptSendsNoOriginAndIsServed() {
         assertTrue(ApiRules.sameSite("192.0.2.7:8760", null))
         assertTrue(ApiRules.sameSite("192.0.2.7:8760", ""))

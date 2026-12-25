@@ -114,7 +114,7 @@ py -3.10 ffclient.py health
 py -3.10 ffclient.py source face.jpg
 py -3.10 ffclient.py swap photo.jpg out.png --boost 2
 py -3.10 ffclient.py video clip.mp4 out.mp4     # ffmpeg here, frames over the wire
-py -3.10 ffclient.py upload clip.mp4 out.mp4    # whole file to the phone, <= 64 MB
+py -3.10 ffclient.py upload clip.mp4 out.mp4    # whole file to the phone, <= 512 MB
 ```
 
 `video` vs `upload`: the swap is identical, both end in the same `processFrame`. `upload` is

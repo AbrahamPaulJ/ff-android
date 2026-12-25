@@ -4,6 +4,14 @@ package com.facefusion.mobile
 object ApiRules {
 
     /**
+     * Whether a file in the cache is one of the server's: an upload (`api_in_...`), a
+     * finished clip on its way out (`api_out_...`), or the one shared file of each that
+     * older builds wrote.
+     */
+    fun isLeftover(name: String): Boolean =
+        name.startsWith("api_in") || name.startsWith("api_out")
+
+    /**
      * False for a request that a web page on ANOTHER site made a browser send.
      *
      * The server has no token: whoever can reach the port may use it, and the switch that

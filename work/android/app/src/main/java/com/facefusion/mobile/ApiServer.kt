@@ -96,9 +96,11 @@ class ApiServer(
         s.bind(InetSocketAddress(addr, PORT), 8)
         socket = s
         running.set(true)
-        // Uploads a killed process left behind, and the one shared file older builds wrote.
-        ctx.cacheDir.listFiles { f: File -> f.isFile && f.name.startsWith("api_in") }
-            ?.forEach { it.delete() }
+        // What a killed process left behind. Once per process: a server that is switched off
+        // and on again may still be finishing a request with files of its own.
+        if (swept.compareAndSet(false, true))
+            ctx.cacheDir.listFiles { f: File -> f.isFile && ApiRules.isLeftover(f.name) }
+                ?.forEach { it.delete() }
         Thread({ acceptLoop(s) }, "ffapi-accept").apply { isDaemon = true }.start()
         log("API listening on " + (if (allowLan) lanUrl(ctx) else "http://127.0.0.1:$PORT"))
         return s.localPort
@@ -155,25 +157,50 @@ class ApiServer(
         val crossSite: Boolean = false,
     )
 
+    /** What goes back: [body], or [file], which is this answer's alone and goes with it. */
+    private class Answer(
+        val code: Int,
+        val type: String,
+        val body: ByteArray,
+        val file: File? = null,
+    )
+
     private fun handle(conn: Socket) {
-        conn.soTimeout = READ_TIMEOUT_MS
         conn.use { c ->
             val out = c.getOutputStream()
-            val req = try { readRequest(BufferedInputStream(c.getInputStream())) } catch (e: Exception) {
+            val input = BufferedInputStream(c.getInputStream())
+            // A browser opens connections it may never use, and each held one of the two
+            // workers for the two minutes a slow upload is allowed. One that asks nothing
+            // is let go early, and with no answer, because there was no question.
+            c.soTimeout = FIRST_BYTE_TIMEOUT_MS
+            input.mark(1)
+            if (runCatching { input.read() }.getOrDefault(-1) < 0) return
+            input.reset()
+            c.soTimeout = READ_TIMEOUT_MS
+
+            val req = try { readRequest(input) } catch (e: Exception) {
                 respond(out, 400, "text/plain", ("bad request: " + e.message).toByteArray())
                 return
             }
             if (req == null) { respond(out, 400, "text/plain", "bad request".toByteArray()); return }
 
-            try {
-                route(req, out)
+            val answer = try {
+                route(req)
             } catch (t: Throwable) {
                 log("500 " + req.path + ": " + describe(t))
-                respond(out, 500, "application/json", json("error" to describe(t)))
+                Answer(500, "application/json", json("error" to describe(t)))
             } finally {
                 // The upload was this request's alone, and it goes when the request does:
                 // answered, refused or failed.
                 req.bodyFile?.delete()
+            }
+            // Sent from HERE, after the route has handed the pipeline back. A client that
+            // reads slowly, or stops reading, holds a worker and not the phone's models.
+            try {
+                if (answer.file != null) respondFile(out, answer.type, answer.file)
+                else respond(out, answer.code, answer.type, answer.body)
+            } finally {
+                answer.file?.delete()
             }
         }
     }
@@ -324,15 +351,15 @@ class ApiServer(
 
     // ------------------------------------------------------------------ routes
 
-    private fun route(req: Request, out: OutputStream) = when {
-        req.crossSite -> respond(out, 403, "application/json",
+    private fun route(req: Request): Answer = when {
+        req.crossSite -> Answer(403, "application/json",
                                  json("error" to "this request was sent by a page on another site"))
-        req.method == "GET" && req.path == "/" -> page(out)
-        req.method == "GET" && req.path == "/health" -> health(out)
-        req.method == "POST" && req.path == "/source" -> source(req, out)
-        req.method == "POST" && req.path == "/swap" -> swap(req, out)
-        req.method == "POST" && req.path == "/swap_video" -> swapVideo(req, out)
-        else -> respond(out, 404, "application/json", json("error" to "no route ${req.method} ${req.path}"))
+        req.method == "GET" && req.path == "/" -> page()
+        req.method == "GET" && req.path == "/health" -> health()
+        req.method == "POST" && req.path == "/source" -> source(req)
+        req.method == "POST" && req.path == "/swap" -> swap(req)
+        req.method == "POST" && req.path == "/swap_video" -> swapVideo(req)
+        else -> Answer(404, "application/json", json("error" to "no route ${req.method} ${req.path}"))
     }
 
     /**
@@ -342,20 +369,20 @@ class ApiServer(
      * file with its CSS and JS inline. A page that needed the internet would fail exactly
      * where this is most useful -- a phone and a laptop alone on a hotspot.
      */
-    private fun page(out: OutputStream) {
+    private fun page(): Answer {
         val html = runCatching { ctx.assets.open("webui.html").use { it.readBytes() } }
             .getOrElse {
-                return respond(out, 500, "text/plain",
+                return Answer(500, "text/plain",
                                "webui.html missing from assets".toByteArray())
             }
-        respond(out, 200, "text/html; charset=utf-8", html)
+        return Answer(200, "text/html; charset=utf-8", html)
     }
 
-    private fun health(out: OutputStream) {
+    private fun health(): Answer {
         val tier = ModelPaths.tier(ctx)
         val opts = SwapOptions.load(ctx)
         val missing = ModelPaths.missing(ctx, tier, opts.swapper)
-        respond(out, 200, "application/json", json(
+        return Answer(200, "application/json", json(
             "ok" to true,
             "version" to appVersion(ctx),
             "tier" to tier,
@@ -377,14 +404,14 @@ class ApiServer(
      * it detects, aligns and embeds. Anything that must not be processed has to be refused
      * in the gap between those two.
      */
-    private fun source(req: Request, out: OutputStream) {
+    private fun source(req: Request): Answer {
         val bmp = decode(req.body, MAX_SOURCE_EDGE)
-            ?: return respond(out, 400, "application/json", json("error" to "cannot decode image"))
-        withPipeline(out, SwapOptions.load(ctx).overrides(req.query), applySource = false) { _ ->
+            ?: return Answer(400, "application/json", json("error" to "cannot decode image"))
+        return withPipeline(SwapOptions.load(ctx).overrides(req.query), applySource = false) { _ ->
             val gate = ContentGate.inspectStill(bmp)
             log("api source score %+.3f".format(gate.score))
             if (!gate.permitted) {
-                respond(out, 403, "application/json",
+                return@withPipeline Answer(403, "application/json",
                         json("error" to ContentGate.messageEnglish(ctx, R.string.gate_subject_source_image, gate),
                              "verdict" to gate.verdict.name,
                              "score" to gate.score,
@@ -392,39 +419,36 @@ class ApiServer(
                              // and a broken checker are different problems and must not
                              // arrive looking the same.
                              "detail" to gate.detail))
-                return@withPipeline
             }
             val soft = bmp.asArgb8888()
             val px = IntArray(soft.width * soft.height)
             soft.getPixels(px, 0, soft.width, 0, 0, soft.width, soft.height)
             val bgr = NativePipe.argbToBgr(px, soft.width, soft.height)
             if (!NativePipe.setSource(bgr, soft.width, soft.height)) {
-                respond(out, 400, "application/json",
+                return@withPipeline Answer(400, "application/json",
                         json("error" to "no face found in the source image"))
-                return@withPipeline
             }
             sourceBgr = bgr; sourceW = soft.width; sourceH = soft.height
             sourceApplied = true
-            respond(out, 200, "application/json",
+            Answer(200, "application/json",
                     json("ok" to true, "width" to soft.width, "height" to soft.height))
         }
     }
 
     /** One still, swapped. The frame is gated exactly as the preview pane gates it. */
-    private fun swap(req: Request, out: OutputStream) {
+    private fun swap(req: Request): Answer {
         if (sourceBgr == null)
-            return respond(out, 409, "application/json", json("error" to "POST /source first"))
+            return Answer(409, "application/json", json("error" to "POST /source first"))
         val bmp = decode(req.body, MAX_TARGET_EDGE)
-            ?: return respond(out, 400, "application/json", json("error" to "cannot decode image"))
-        withPipeline(out, SwapOptions.load(ctx).overrides(req.query)) { _ ->
+            ?: return Answer(400, "application/json", json("error" to "cannot decode image"))
+        return withPipeline(SwapOptions.load(ctx).overrides(req.query)) { _ ->
             val gate = ContentGate.inspectStill(bmp)
             if (!gate.permitted) {
-                respond(out, 403, "application/json",
+                return@withPipeline Answer(403, "application/json",
                         json("error" to ContentGate.messageEnglish(ctx, R.string.gate_subject_target_image, gate),
                              "verdict" to gate.verdict.name,
                              "score" to gate.score,
                              "detail" to gate.detail))
-                return@withPipeline
             }
             val soft = bmp.asArgb8888()
             val w = soft.width; val h = soft.height
@@ -432,27 +456,24 @@ class ApiServer(
             soft.getPixels(px, 0, w, 0, 0, w, h)
             val bgr = NativePipe.argbToBgr(px, w, h)
             val faces = NativePipe.processFrame(bgr, w, h)
-            if (faces < 0) {
-                respond(out, 500, "application/json", json("error" to NativePipe.lastError()))
-                return@withPipeline
-            }
+            if (faces < 0)
+                return@withPipeline Answer(500, "application/json",
+                                           json("error" to NativePipe.lastError()))
             if (faces == 0) {
                 // processFrame leaves the buffer untouched when it finds nothing, so
                 // returning it would be an unswapped image with a 200 on it.
-                respond(out, 422, "application/json", json("error" to "no face detected"))
-                return@withPipeline
+                return@withPipeline Answer(422, "application/json", json("error" to "no face detected"))
             }
             if (NativePipe.swapEffect() == SwapEffect.UNCHANGED) {
                 // Same reason: a 200 would be the target handed back as a result.
-                respond(out, 422, "application/json",
+                return@withPipeline Answer(422, "application/json",
                         json("error" to "the swap ran but the face did not change"))
-                return@withPipeline
             }
             val argb = NativePipe.bgrToArgb(bgr, w, h, w, h)
             val outBmp = Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888)
             val png = ByteArrayOutputStream()
             outBmp.compress(Bitmap.CompressFormat.PNG, 100, png)
-            respond(out, 200, "image/png", png.toByteArray())
+            Answer(200, "image/png", png.toByteArray())
         }
     }
 
@@ -464,28 +485,28 @@ class ApiServer(
      * than one that waits. Minutes-long requests are the normal case, so clients need their
      * own timeouts raised -- documented in work/api/README.md.
      */
-    private fun swapVideo(req: Request, out: OutputStream) {
+    private fun swapVideo(req: Request): Answer {
         if (sourceBgr == null)
-            return respond(out, 409, "application/json", json("error" to "POST /source first"))
+            return Answer(409, "application/json", json("error" to "POST /source first"))
         // Already on disk, in a file of its own, when it was read off the socket.
         val inFile = req.bodyFile
-            ?: return respond(out, 400, "application/json", json("error" to "no clip in the request"))
-        val outFile = File(ctx.cacheDir, "api_out.mp4")
-        withPipeline(out, SwapOptions.load(ctx).overrides(req.query)) { opts ->
+            ?: return Answer(400, "application/json", json("error" to "no clip in the request"))
+        return withPipeline(SwapOptions.load(ctx).overrides(req.query)) { opts ->
             val gate = ContentGate.inspectClip(inFile)
             // `detail` is an ARGUMENT, never part of the format string: it contains a "%)"
             // that gets read as a conversion.
             log("api target content: %s, worst %+.3f".format(gate.detail, gate.score))
             if (!gate.permitted) {
-                respond(out, 403, "application/json",
+                return@withPipeline Answer(403, "application/json",
                         json("error" to ContentGate.messageEnglish(ctx, R.string.gate_subject_target_video, gate),
                              "verdict" to gate.verdict.name,
                              "score" to gate.score,
                              "detail" to gate.detail))
-                return@withPipeline
             }
             val t0 = System.currentTimeMillis()
             var frames = 0
+            // A file of its own per answer: it is still being sent when the next job starts.
+            val outFile = File.createTempFile(ANSWER_PREFIX, ".mp4", ctx.cacheDir)
             val r = VideoSwapper(
                 outputFps = opts.outputFps,
                 onProgress = { done, _ -> frames = done },
@@ -495,12 +516,13 @@ class ApiServer(
             r.fold({
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 log("api video: %d frames in %.1f s".format(frames, secs))
-                respondFile(out, "video/mp4", outFile)
+                Answer(200, "video/mp4", ByteArray(0), outFile)
             }, {
+                outFile.delete()
                 // `message` alone is not enough and this cost a debugging round trip:
                 // MediaCodec.CodecException carries an empty one, so the whole failure
                 // arrived at the client as {"error":""}. The TYPE is the useful half.
-                respond(out, 500, "application/json", json("error" to describe(it)))
+                Answer(500, "application/json", json("error" to describe(it)))
             })
         }
     }
@@ -515,14 +537,12 @@ class ApiServer(
      * indistinguishable from a hang.
      */
     private inline fun withPipeline(
-        out: OutputStream,
         opts: SwapOptions,
         applySource: Boolean = true,
-        block: (SwapOptions) -> Unit,
-    ) {
+        block: (SwapOptions) -> Answer,
+    ): Answer {
         if (!PipeGuard.acquire("api", ACQUIRE_WAIT_MS)) {
-            respond(out, 503, "application/json", json("error" to PipeGuard.busyMessage()))
-            return
+            return Answer(503, "application/json", json("error" to PipeGuard.busyMessage()))
         }
         try {
             // Someone else held the pipeline since the last request, so what is loaded is
@@ -533,9 +553,8 @@ class ApiServer(
             val tier = ModelPaths.tier(ctx)
             val missing = ModelPaths.missing(ctx, tier, opts.swapper)
             if (missing.isNotEmpty()) {
-                respond(out, 503, "application/json",
+                return Answer(503, "application/json",
                         json("error" to "models not on the device", "missing" to missing))
-                return
             }
             if (loadedOpts != opts) {
                 val lib = ctx.applicationInfo.nativeLibraryDir
@@ -545,9 +564,8 @@ class ApiServer(
                 // no less true for having been learned without a screen attached.
                 ModelPaths.rejectTier(ctx, NativePipe.rejectedTier(), NativePipe.rejectedReason())
                 if (!ok) {
-                    respond(out, 500, "application/json",
+                    return Answer(500, "application/json",
                             json("error" to ("init: " + NativePipe.lastError())))
-                    return
                 }
                 loadedOpts = opts
                 sourceApplied = false
@@ -555,19 +573,17 @@ class ApiServer(
             if (applySource && !sourceApplied) {
                 val bgr = sourceBgr
                 if (bgr == null) {
-                    respond(out, 409, "application/json", json("error" to "POST /source first"))
-                    return
+                    return Answer(409, "application/json", json("error" to "POST /source first"))
                 }
                 // Re-embedding what the client already sent, rather than making it upload
                 // the face again because the screen borrowed the NPU.
                 if (!NativePipe.setSource(bgr, sourceW, sourceH)) {
-                    respond(out, 500, "application/json",
+                    return Answer(500, "application/json",
                             json("error" to "source no longer usable: " + NativePipe.lastError()))
-                    return
                 }
                 sourceApplied = true
             }
-            block(opts)
+            return block(opts)
         } finally {
             PipeGuard.release()
         }
@@ -592,6 +608,8 @@ class ApiServer(
     }.getOrNull()
 
     companion object {
+        private val swept = AtomicBoolean(false)
+
         const val PORT = 8760
 
         /**
@@ -615,6 +633,12 @@ class ApiServer(
 
         /** What an upload's own file is called in the cache: `api_in_<random>.mp4`. */
         private const val UPLOAD_PREFIX = "api_in_"
+
+        /** And a finished clip, until it has been sent. */
+        private const val ANSWER_PREFIX = "api_out_"
+
+        /** How long a new connection may say nothing at all. */
+        const val FIRST_BYTE_TIMEOUT_MS = 10_000
 
         /** Long enough for a big upload over USB, short enough to reap a dead client. */
         const val READ_TIMEOUT_MS = 120_000

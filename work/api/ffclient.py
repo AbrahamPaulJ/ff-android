@@ -20,9 +20,8 @@ so the only way in is from the phone itself or through `adb forward` -- which ne
 an authorised adb connection, i.e. a machine that could install an APK anyway.
 
 WHY TWO VIDEO MODES. `upload` is one request and the phone does everything, which is the
-simplest thing that works -- but the clip has to fit in the request body (64 MB) and in the
-phone's heap, and you get no progress until it finishes. `video` keeps the demux and the
-mux here, where ffmpeg already is, and sends only frames; it handles any length, shows
+simplest thing that works -- but the clip has to be 512 MB or less, and you get no
+progress until it finishes. `video` keeps the demux and the mux here, where ffmpeg already is, and sends only frames; it handles any length, shows
 progress, and survives a failure halfway with the frames it already has. Neither is more
 correct: the swap is identical, because both end up in the same processFrame.
 """
@@ -96,8 +95,8 @@ def cmd_swap(a):
 def cmd_upload(a):
     data = open(a.video, "rb").read()
     mb = len(data) / 1048576.0
-    if mb > 64:
-        raise SystemExit("%.1f MB is over the server's 64 MB body limit -- use `video`" % mb)
+    if mb > 512:
+        raise SystemExit("%.1f MB is over the server's 512 MB upload limit -- use `video`" % mb)
     print("uploading %.1f MB, then waiting (a minute of 30 fps video is ~1800 frames)..." % mb)
     t0 = time.time()
     st, ct, body = request(a.host, "/swap_video" + qs(a), data)
@@ -111,7 +110,7 @@ def cmd_video(a):
     """Demux here, swap there, mux here. ffmpeg does both ends."""
     ff = shutil.which("ffmpeg")
     if not ff:
-        raise SystemExit("ffmpeg is not on PATH; `upload` needs no ffmpeg but caps at 64 MB")
+        raise SystemExit("ffmpeg is not on PATH; `upload` needs no ffmpeg but caps at 512 MB")
     work = os.path.abspath(a.workdir)
     raw, done = os.path.join(work, "in"), os.path.join(work, "out")
     os.makedirs(raw, exist_ok=True)
@@ -232,7 +231,7 @@ def main():
     p.add_argument("--keep", action="store_true", help="leave the frame directories")
     p.set_defaults(fn=cmd_video)
 
-    p = sub.add_parser("upload", help="hand the whole clip to the phone (<= 64 MB)")
+    p = sub.add_parser("upload", help="hand the whole clip to the phone (<= 512 MB)")
     p.add_argument("video")
     p.add_argument("out", nargs="?", default="swapped.mp4")
     p.set_defaults(fn=cmd_upload)
