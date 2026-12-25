@@ -50,12 +50,6 @@ import androidx.compose.ui.res.stringResource
  */
 private const val KEEP_ORIGINAL = -1
 
-// The finished video across a rebuilt screen: see onSaveInstanceState.
-private const val STATE_OUTPUT = "output"
-private const val STATE_OUTPUT_PARTIAL = "output_partial"
-private const val STATE_OUTPUT_SAVED = "output_saved"
-private const val STATE_OUTPUT_SAVED_AS = "output_saved_as"
-
 class MainActivity : ComponentActivity() {
 
     /** One face the user has picked. [thumb] is the decode the pane and the row draw. */
@@ -2076,6 +2070,7 @@ class MainActivity : ComponentActivity() {
                                         savedPathLabel = q.savedUri?.let { _ ->
                                             "Movies/" + GallerySaver.FOLDER + "/" + it.name
                                         }
+                                        noteOutput()
                                         // The NAME alone. "Showing beach.mp4" spends the
                                         // status line saying what the pane above it is
                                         // already doing.
@@ -2400,28 +2395,37 @@ class MainActivity : ComponentActivity() {
      * The finished video outlives the screen that made it.
      *
      * Android rebuilds this screen for a theme, language or font size change, and brings it
-     * back after ending the process in the background. The result on it is minutes of work
-     * and may not be saved yet.
+     * back after ending the process in the background. See [OutputRecord].
      */
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        val f = outputFile ?: return
-        outState.putString(STATE_OUTPUT, f.absolutePath)
-        outState.putBoolean(STATE_OUTPUT_PARTIAL, outputPartial)
+    private val outputRecord by lazy {
+        val prefs = getSharedPreferences("output", MODE_PRIVATE)
+        OutputRecord(object : OutputRecord.Store {
+            override var value: String?
+                get() = prefs.getString("shown", null)
+                set(v) = prefs.edit().putString("shown", v).apply()
+        })
+    }
+
+    /** Call after every change of [outputFile], [outputPartial] or its saved marker. */
+    private fun noteOutput() {
+        // A recording can end after its screen has gone, and the record is the next one's.
+        if (isDestroyed) return
+        val f = outputFile
         // The marker may be about a still saved since: only the one that names this file goes.
-        if (savedPathLabel?.endsWith("/" + f.name) == true) {
-            outState.putParcelable(STATE_OUTPUT_SAVED, savedUri)
-            outState.putString(STATE_OUTPUT_SAVED_AS, savedPathLabel)
-        }
+        val marked = f != null && savedPathLabel?.endsWith("/" + f.name) == true
+        outputRecord.write(f?.let {
+            OutputRecord.Entry(it.absolutePath, outputPartial,
+                               if (marked) savedUri?.toString() else null,
+                               if (marked) savedPathLabel else null)
+        })
     }
 
     private fun restoreOutput(state: Bundle?) {
-        val f = state?.getString(STATE_OUTPUT)?.let { File(it) }?.takeIf { it.isFile } ?: return
-        outputFile = f
-        outputPartial = state.getBoolean(STATE_OUTPUT_PARTIAL)
-        @Suppress("DEPRECATION")
-        savedUri = state.getParcelable(STATE_OUTPUT_SAVED)
-        savedPathLabel = state.getString(STATE_OUTPUT_SAVED_AS)
+        val e = outputRecord.read(broughtBack = state != null) ?: return
+        outputFile = File(e.path).takeIf { it.isFile } ?: return
+        outputPartial = e.partial
+        savedUri = e.savedUri?.let(Uri::parse)
+        savedPathLabel = e.savedAs
     }
 
     override fun onResume() {
@@ -3816,6 +3820,7 @@ class MainActivity : ComponentActivity() {
         val gone = outputFile
         gone?.delete()
         outputFile = null; outputPartial = false; savedUri = null; savedPathLabel = null
+        noteOutput()
         // ⚠ A QUEUE ROW MAY BE POINTING AT WHAT WAS JUST DELETED. The row is the only way
         // back to a batch clip, so leaving it Done with a dead File means a thumbnail that
         // opens a black pane and a Save that writes nothing. The clip goes back to being
@@ -3981,7 +3986,10 @@ class MainActivity : ComponentActivity() {
         item.output?.let { f ->
             // Step the pane off it first: the player holds the file, and a pane pointing at
             // a deleted path shows a black rectangle with no way back.
-            if (outputFile == f) { outputFile = null; savedUri = null; savedPathLabel = null }
+            if (outputFile == f) {
+                outputFile = null; savedUri = null; savedPathLabel = null
+                noteOutput()
+            }
             runCatching { f.delete() }
         }
 
@@ -4326,6 +4334,7 @@ class MainActivity : ComponentActivity() {
                 else -> {
                     outputFile = out
                     outputPartial = false
+                    noteOutput()
                     status = getString(R.string.status_live_rec_saved, rec.frameCount)
                     // Asked for with sound and kept without it: said where Live says
                     // things, because the save's own line replaces the status.
@@ -4938,6 +4947,7 @@ class MainActivity : ComponentActivity() {
                 outputFile = it; progress = 1f
                 // The run kept whatever it had when Cancel was pressed, so say which it is.
                 outputPartial = cancelRequested
+                noteOutput()
                 val nothing = SwapEffect.clipNote(this@MainActivity, effect,
                                                   SwapEffect.othersOn(opts))
                 when {
@@ -5078,6 +5088,7 @@ class MainActivity : ComponentActivity() {
             result.onSuccess {
                 outputFile = it; progress = 1f
                 outputPartial = cancelRequested
+                noteOutput()
                 status = getString(R.string.status_done, it.length() / 1024)
                 previewLoadFailed = false
             }.onFailure {
@@ -5356,6 +5367,7 @@ class MainActivity : ComponentActivity() {
                 // on a frame from four clips ago.
                 r.getOrNull()?.let { (f, _) ->
                     outputFile = f
+                    noteOutput()
                     // AS IT FINISHES, not at the end. A batch is unattended by nature, and
                     // saving twelve clips only once the last one lands means a cancel or a
                     // crash at clip eleven loses ten that were already finished.
@@ -5372,6 +5384,7 @@ class MainActivity : ComponentActivity() {
             appendLog("batch: %d done, %d refused, %d failed, %.1f s total"
                 .format(done, refused, failed, (System.currentTimeMillis() - t0) / 1000.0))
             outputPartial = cancelRequested
+            noteOutput()
             } finally {
                 NativePipe.release()
                 PipeGuard.release()
@@ -5491,7 +5504,7 @@ class MainActivity : ComponentActivity() {
             // seconds and nothing holds Swap for it, so a save can end after a newer
             // run has taken the screen: marking the screen with it called the new
             // result saved under the old clip's name, and Share sent the old clip.
-            if (outputFile == file) { savedUri = it; savedPathLabel = label }
+            if (outputFile == file) { savedUri = it; savedPathLabel = label; noteOutput() }
             // Remember it against the CLIP as well as the screen, so swiping away and
             // back does not offer to save it a second time.
             if (batchQueue.any { q -> q.output == file })
