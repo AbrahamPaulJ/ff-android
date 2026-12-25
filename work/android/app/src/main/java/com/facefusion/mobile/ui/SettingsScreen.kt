@@ -377,7 +377,10 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
             TextButton({ onTakeOffer(o) }, enabled = !ModelDownload.running) {
-                Text(stringResource(R.string.set_download))
+                // The rows below belong to the set in use, so this is the only place in
+                // the app that can say the new one is on its way.
+                Text(stringResource(if (o.files.any { it in ModelDownload.queued })
+                                        R.string.set_downloading else R.string.set_download))
             }
             Spacer(Modifier.height(6.dp))
         }
