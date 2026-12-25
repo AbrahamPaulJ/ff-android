@@ -50,6 +50,12 @@ import androidx.compose.ui.res.stringResource
  */
 private const val KEEP_ORIGINAL = -1
 
+// The finished video across a rebuilt screen: see onSaveInstanceState.
+private const val STATE_OUTPUT = "output"
+private const val STATE_OUTPUT_PARTIAL = "output_partial"
+private const val STATE_OUTPUT_SAVED = "output_saved"
+private const val STATE_OUTPUT_SAVED_AS = "output_saved_as"
+
 class MainActivity : ComponentActivity() {
 
     /** One face the user has picked. [thumb] is the decode the pane and the row draw. */
@@ -1674,6 +1680,7 @@ class MainActivity : ComponentActivity() {
             toggleApi(on = true, lan = false, remember = false)
         }
 
+        restoreOutput(savedInstanceState)
         sweepOrphanedOutputs()
         probeDevice()
 
@@ -2326,6 +2333,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * The finished video outlives the screen that made it.
+     *
+     * Android rebuilds this screen for a theme, language or font size change, and brings it
+     * back after ending the process in the background. The result on it is minutes of work
+     * and may not be saved yet.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val f = outputFile ?: return
+        outState.putString(STATE_OUTPUT, f.absolutePath)
+        outState.putBoolean(STATE_OUTPUT_PARTIAL, outputPartial)
+        // The marker may be about a still saved since: only the one that names this file goes.
+        if (savedPathLabel?.endsWith("/" + f.name) == true) {
+            outState.putParcelable(STATE_OUTPUT_SAVED, savedUri)
+            outState.putString(STATE_OUTPUT_SAVED_AS, savedPathLabel)
+        }
+    }
+
+    private fun restoreOutput(state: Bundle?) {
+        val f = state?.getString(STATE_OUTPUT)?.let { File(it) }?.takeIf { it.isFile } ?: return
+        outputFile = f
+        outputPartial = state.getBoolean(STATE_OUTPUT_PARTIAL)
+        @Suppress("DEPRECATION")
+        savedUri = state.getParcelable(STATE_OUTPUT_SAVED)
+        savedPathLabel = state.getString(STATE_OUTPUT_SAVED_AS)
     }
 
     override fun onResume() {
@@ -3711,19 +3746,19 @@ class MainActivity : ComponentActivity() {
     /**
      * Delete finished videos that nothing can reach any more.
      *
-     * `outputFile` is Activity state with no saved-instance backing, so process death --
-     * and plain rotation, which recreates this Activity -- orphans whatever was on screen.
-     * `onCreate` is therefore the one moment at which no output is reachable BY DEFINITION,
-     * which is what makes it the only safe place to sweep.
+     * Once per process, from the first `onCreate`, AFTER [restoreOutput]: what that put
+     * back on screen is kept, and nothing else can be reachable or still being written
+     * then. Both halves are in [OutputRules].
      *
-     * Scoped to `swapped_*.mp4` in this one directory. The API server writes its own
-     * `api_out.mp4` to `cacheDir`, which the OS already manages, and `selftest.mp4` is a
-     * debug artefact somebody may still want to pull over adb.
+     * Scoped to this app's own names in this one directory. The API server writes to
+     * `cacheDir` and cleans up after itself, and `selftest.mp4` is a debug artefact
+     * somebody may still want to pull over adb.
      */
     private fun sweepOrphanedOutputs() {
-        val swept = outputDir().listFiles { f: File ->
-            f.isFile && f.name.startsWith("swapped_") && f.name.endsWith(".mp4")
-        }?.count { it.delete() } ?: 0
+        if (!OutputRules.firstSweep()) return
+        val names = outputDir().listFiles { f: File -> f.isFile }?.map { it.name } ?: return
+        val swept = OutputRules.orphans(names, outputFile?.name)
+            .count { File(outputDir(), it).delete() }
         if (swept > 0) android.util.Log.i("ffmain", "swept $swept orphaned output(s)")
     }
 
