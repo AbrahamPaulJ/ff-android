@@ -99,7 +99,8 @@ def cmd_upload(a):
         raise SystemExit("%.1f MB is over the server's 512 MB upload limit -- use `video`" % mb)
     print("uploading %.1f MB, then waiting (a minute of 30 fps video is ~1800 frames)..." % mb)
     t0 = time.time()
-    st, ct, body = request(a.host, "/swap_video" + qs(a), data)
+    # No time limit: the phone sends nothing until the whole clip is finished.
+    st, ct, body = request(a.host, "/swap_video" + qs(a), data, timeout=None)
     # 422: no face was swapped in the whole clip. There is no video in the answer, so no
     # file is written; the sentence says whether no face was found or none changed.
     if st != 200:

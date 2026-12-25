@@ -66,7 +66,7 @@ its own requests pass.
 | `GET /health` | none | JSON: tier, missing models, whether a source is set, who holds the NPU |
 | `POST /source` | image bytes | Sets the face to swap **from**. Gated, then embedded. Kept until replaced. |
 | `POST /swap` | image bytes | `image/png` of that image with the face swapped in |
-| `POST /swap_video` | mp4 bytes | `video/mp4`, the whole clip. Blocks; capped at 512 MB. `422` when no face was swapped in any frame. |
+| `POST /swap_video` | mp4 bytes | `video/mp4`, the whole clip. Blocks; capped at 512 MB. `422` when no face was swapped in any frame. Do not set a short time limit in your client: the phone answers when the clip is finished, which can take many minutes. |
 
 Bodies are raw bytes, not multipart: the client is `curl --data-binary @file`.
 
