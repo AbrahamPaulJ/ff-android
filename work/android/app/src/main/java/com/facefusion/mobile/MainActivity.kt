@@ -4048,11 +4048,11 @@ class MainActivity : ComponentActivity() {
                     b.size >= 4 && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]
                 }
                 if (marked >= 0) {
-                    // Tap inside a green marker = take that entry out.
-                    if (NativePipe.removeLipReferenceAt(marked)) {
-                        lipBoxes = lipBoxes.filterIndexed { i, _ -> i != marked }
-                        lipIdentities = lipIdentities.filterIndexed { i, _ -> i != marked }
-                    }
+                    // Tap inside a green marker = take that entry out. Only here: the
+                    // pipeline may be somebody else's right now, and the redraw below
+                    // pushes the whole list to it (pushLipSelection).
+                    lipBoxes = lipBoxes.filterIndexed { i, _ -> i != marked }
+                    lipIdentities = lipIdentities.filterIndexed { i, _ -> i != marked }
                     if (lipBoxes.isEmpty()) {
                         lipPickMode = false
                         status = getString(R.string.status_lips_cleared)
@@ -4060,6 +4060,8 @@ class MainActivity : ComponentActivity() {
                     previewOptionsChanged()
                     return@withLock
                 }
+                // A tap queued behind a removal: native still holds the old list.
+                if (!previewWarm) { previewPipelineMissed(); return@withLock }
                 // FIVE floats: the box plus the new index in the lips list.
                 val prevCount = lipBoxes.size
                 // The tap runs the full analyse on the WARM pipeline, after any render
